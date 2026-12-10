@@ -1,5 +1,6 @@
 use super::resampler::{
     AudioChunkEvent, AudioChunkPipeline, AudioLevelEvent, AudioMessageEvent, AudioSourceOption,
+    LinearResampler,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
@@ -54,6 +55,151 @@ fn find_target_output_device(source_id: &str) -> Result<cpal::Device, String> {
     }
     host.default_output_device()
         .ok_or_else(|| "No Windows audio output device available for WASAPI loopback.".to_string())
+}
+
+fn push_mic_resampled(
+    buf: &Arc<Mutex<Vec<f32>>>,
+    resampler: &mut LinearResampler,
+    mono: &[f32],
+    target_rate: u32,
+) {
+    let resampled = resampler.process(mono);
+    if resampled.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = buf.lock() {
+        g.extend_from_slice(&resampled);
+        let max_len = (target_rate as usize).max(16_000);
+        if g.len() > max_len {
+            let cut = g.len() - (max_len / 2);
+            g.drain(..cut);
+        }
+    }
+}
+
+fn open_mic_stream(
+    app: &AppHandle,
+    target_sample_rate: u32,
+    mic_mono_buf: &Arc<Mutex<Vec<f32>>>,
+) -> Option<cpal::Stream> {
+    let host = cpal::default_host();
+    let Some(mic_dev) = host.default_input_device() else {
+        let _ = app.emit(
+            "audio://error",
+            AudioMessageEvent {
+                message: "Unable to open Windows Microphone (no default input device found; check Settings → Privacy & security → Microphone). System audio capture continues.".to_string(),
+            },
+        );
+        return None;
+    };
+
+    let mic_cfg = match mic_dev.default_input_config() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            let _ = app.emit(
+                "audio://error",
+                AudioMessageEvent {
+                    message: format!("Unable to open Windows Microphone ({err}). System audio capture continues."),
+                },
+            );
+            return None;
+        }
+    };
+
+    let mic_ch = (mic_cfg.channels() as usize).max(1);
+    let mic_rate = mic_cfg.sample_rate().0;
+    let mic_fmt = mic_cfg.sample_format();
+    let sc: cpal::StreamConfig = mic_cfg.into();
+    let mb = Arc::clone(mic_mono_buf);
+    let err_app = app.clone();
+    let mic_err_cb = move |err: cpal::StreamError| {
+        let _ = err_app.emit(
+            "audio://error",
+            AudioMessageEvent {
+                message: format!("Windows Microphone stream error ({err}). System audio capture continues."),
+            },
+        );
+    };
+
+    let mut resampler = LinearResampler::new(mic_rate, target_sample_rate);
+    let built = match mic_fmt {
+        SampleFormat::F32 => mic_dev.build_input_stream(
+            &sc,
+            move |data: &[f32], _| {
+                let mono: Vec<f32> = data
+                    .chunks(mic_ch)
+                    .map(|f| f.iter().copied().sum::<f32>() / f.len() as f32)
+                    .collect();
+                push_mic_resampled(&mb, &mut resampler, &mono, target_sample_rate);
+            },
+            mic_err_cb,
+            None,
+        ),
+        SampleFormat::I16 => mic_dev.build_input_stream(
+            &sc,
+            move |data: &[i16], _| {
+                let mono: Vec<f32> = data
+                    .chunks(mic_ch)
+                    .map(|f| {
+                        f.iter().map(|&s| s as f32 / i16::MAX as f32).sum::<f32>() / f.len() as f32
+                    })
+                    .collect();
+                push_mic_resampled(&mb, &mut resampler, &mono, target_sample_rate);
+            },
+            mic_err_cb,
+            None,
+        ),
+        SampleFormat::U16 => mic_dev.build_input_stream(
+            &sc,
+            move |data: &[u16], _| {
+                let mono: Vec<f32> = data
+                    .chunks(mic_ch)
+                    .map(|f| {
+                        f.iter()
+                            .map(|&s| (s as f32 - 32768.0) / 32768.0)
+                            .sum::<f32>()
+                            / f.len() as f32
+                    })
+                    .collect();
+                push_mic_resampled(&mb, &mut resampler, &mono, target_sample_rate);
+            },
+            mic_err_cb,
+            None,
+        ),
+        other => {
+            let _ = app.emit(
+                "audio://error",
+                AudioMessageEvent {
+                    message: format!("Unsupported Windows Microphone sample format ({other:?}). System audio capture continues."),
+                },
+            );
+            return None;
+        }
+    };
+
+    match built {
+        Ok(stream) => match stream.play() {
+            Ok(()) => Some(stream),
+            Err(err) => {
+                let _ = app.emit(
+                    "audio://error",
+                    AudioMessageEvent {
+                        message: format!("Unable to start Windows Microphone ({err}). Check Settings → Privacy & security → Microphone. System audio capture continues."),
+                    },
+                );
+                None
+            }
+        },
+        Err(err) => {
+            let _ = app.emit(
+                "audio://error",
+                AudioMessageEvent {
+                    message: format!("Unable to open Windows Microphone ({err}). Check Settings → Privacy & security → Microphone. System audio capture continues."),
+                },
+            );
+            None
+        }
+    }
 }
 
 pub fn start_capture(
@@ -138,63 +284,7 @@ pub fn start_capture(
 
             let mic_mono_buf = Arc::new(Mutex::new(Vec::<f32>::new()));
             let mic_stream_holder = if capture_microphone {
-                let host = cpal::default_host();
-                if let Some(mic_dev) = host.default_input_device() {
-                    if let Ok(mic_cfg) = mic_dev.default_input_config() {
-                        let mic_ch = mic_cfg.channels() as usize;
-                        let mic_fmt = mic_cfg.sample_format();
-                        let sc: cpal::StreamConfig = mic_cfg.into();
-                        let mb = Arc::clone(&mic_mono_buf);
-                        let built = match mic_fmt {
-                            SampleFormat::F32 => mic_dev.build_input_stream(
-                                &sc,
-                                move |data: &[f32], _| {
-                                    if let Ok(mut g) = mb.lock() {
-                                        for frame in data.chunks(mic_ch.max(1)) {
-                                            let avg: f32 =
-                                                frame.iter().copied().sum::<f32>() / frame.len() as f32;
-                                            g.push(avg);
-                                        }
-                                        if g.len() > 48_000 {
-                                            let cut = g.len() - 16_000;
-                                            g.drain(..cut);
-                                        }
-                                    }
-                                },
-                                |_| {},
-                                None,
-                            ),
-                            SampleFormat::I16 => mic_dev.build_input_stream(
-                                &sc,
-                                move |data: &[i16], _| {
-                                    if let Ok(mut g) = mb.lock() {
-                                        for frame in data.chunks(mic_ch.max(1)) {
-                                            let avg: f32 = frame
-                                                .iter()
-                                                .map(|&s| s as f32 / i16::MAX as f32)
-                                                .sum::<f32>()
-                                                / frame.len() as f32;
-                                            g.push(avg);
-                                        }
-                                    }
-                                },
-                                |_| {},
-                                None,
-                            ),
-                            _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
-                        };
-                        if let Ok(s) = built {
-                            let _ = s.play();
-                            Some(s)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
+                open_mic_stream(&app, sample_rate, &mic_mono_buf)
             } else {
                 None
             };

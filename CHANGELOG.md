@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.1] - 2026-12-10
+
+Bản vá tập trung cải thiện thanh điều khiển và khả năng bật/tắt Microphone trực tiếp trên Windows.
+
+### Cải tiến & Sửa lỗi
+
+- **Sửa lỗi tràn và đè nút trên thanh công cụ Windows:** Gom nhóm gọn thanh điều khiển để không bị đè nút `Bắt đầu` hay mất nút `Xóa` / `Cài đặt` ở các màn hình DPI 125%–150%.
+- **Bật/tắt Microphone mọi lúc với màu trạng thái rõ rệt:** Cho phép bật/tắt `Mic` ngay trong lúc đang ghi phiên họp, kèm biểu tượng tắt/bật rõ ràng.
+- **Đồng bộ tần số lấy mẫu Micro trên Windows:** Hỗ trợ tốt hơn cho micro Bluetooth/USB khác tần số với thiết bị phát, kèm thông báo rõ nếu Windows chưa cấp quyền micro.
+- Chi tiết release notes xem tại [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md).
+
 ## [0.3.0] - 2026-12-10
 
 Mở rộng sang **Windows** và **Ubuntu**, thiết kế lại chế độ **Mini** mảnh gọn phân 3 tab (`Dịch`, `Gốc`, `Tóm tắt`), thêm hộp thoại xác nhận khi xóa phiên và tự chuyển tóm tắt về chế độ bình thường khi tắt dịch trực tiếp.

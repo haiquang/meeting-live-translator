@@ -84,9 +84,7 @@ export const App: React.FC = () => {
         onSelectSource={s.setSelectedSourceID}
         onRefreshSources={() => void s.refreshAudioSources()}
         captureMicrophone={s.settings.captureMicrophone}
-        onToggleMicrophone={() =>
-          s.updateSettings({ captureMicrophone: !s.settings.captureMicrophone })
-        }
+        onToggleMicrophone={() => void s.toggleMicrophone()}
         fullModeAlwaysOnTop={s.settings.fullModeAlwaysOnTop}
         onToggleAlwaysOnTop={() =>
           s.updateSettings({ fullModeAlwaysOnTop: !s.settings.fullModeAlwaysOnTop })

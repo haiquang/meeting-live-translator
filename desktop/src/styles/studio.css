@@ -77,38 +77,39 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   min-height: 48px;
   padding: 6px 12px;
   background: rgba(19, 22, 28, var(--chrome-opacity, 0.96));
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
-.top-bar-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.app-brand {
+.top-bar-left {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-right: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.app-brand-badge {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #5e7cff 0%, #3b55cc 100%);
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 11px;
-  color: #fff;
+.top-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ctrl-icon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(22, 26, 34, 0.95);
   flex-shrink: 0;
 }
 
@@ -124,9 +125,10 @@ textarea {
   color: var(--text-primary);
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 500;
   font-size: 12px;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .ctrl-btn:hover:not(:disabled) {
@@ -137,6 +139,39 @@ textarea {
 .ctrl-btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+.ctrl-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(30, 36, 48, 0.9);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ctrl-icon-btn:hover:not(:disabled) {
+  background: rgba(44, 52, 68, 0.98);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ctrl-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ctrl-icon-in-pill {
+  width: 28px;
+  height: 26px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .ctrl-btn-primary {
@@ -166,6 +201,30 @@ textarea {
   color: #dbe4ff;
 }
 
+.ctrl-btn-mic-on {
+  background: #059669;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.ctrl-btn-mic-on:hover:not(:disabled) {
+  background: #10b981;
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.ctrl-btn-pin-on {
+  background: #0f766e;
+  border-color: #14b8a6;
+  color: #ffffff;
+}
+
+.ctrl-btn-pin-on:hover:not(:disabled) {
+  background: #14b8a6;
+  border-color: #2dd4bf;
+  color: #ffffff;
+}
+
 .ctrl-select {
   height: 30px;
   padding: 0 8px;
@@ -174,18 +233,21 @@ textarea {
   background: rgba(22, 26, 34, 0.95);
   color: var(--text-primary);
   font-size: 12px;
-  max-width: 200px;
+  flex: 0 1 200px;
+  min-width: 110px;
+  max-width: 210px;
 }
 
 .vu-meter {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 6px;
+  padding: 0 4px;
+  flex-shrink: 0;
 }
 
 .vu-bar-track {
-  width: 44px;
+  width: 36px;
   height: 6px;
   background: #232834;
   border-radius: 999px;

@@ -789,6 +789,23 @@ export function useMeetingSession() {
     currentSessionFilePathRef.current = null;
   }, []);
 
+  const toggleMicrophone = useCallback(async () => {
+    const next = !settingsRef.current.captureMicrophone;
+    updateSettings({ captureMicrophone: next });
+    if (isCapturingRef.current) {
+      try {
+        await PlatformBridge.startAudioCapture({
+          sourceId: selectedSourceID,
+          captureMicrophone: next,
+          enableSilenceGate: settingsRef.current.enableSilenceGate,
+        });
+      } catch (err) {
+        updateSettings({ captureMicrophone: !next });
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }, [selectedSourceID, updateSettings]);
+
   // Reconnect live translation/domain settings cleanly when user changes domain, target language, or live translation toggle
   const applyLiveTranslationToggle = useCallback(
     (enabled: boolean) => {
@@ -1248,5 +1265,6 @@ export function useMeetingSession() {
     changeDomain,
     changeTargetLanguage,
     sendQuestion,
+    toggleMicrophone,
   };
 }

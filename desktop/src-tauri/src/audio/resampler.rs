@@ -212,6 +212,64 @@ fn encode_pcm16_frame(samples: &[i16]) -> EmittedFrame {
 }
 
 #[allow(dead_code)]
+pub struct LinearResampler {
+    step: f64,
+    phase: f64,
+    last_sample: f32,
+    has_prev: bool,
+}
+
+impl LinearResampler {
+    #[allow(dead_code)]
+    pub fn new(src_rate: u32, dst_rate: u32) -> Self {
+        let s = src_rate.max(8_000) as f64;
+        let d = dst_rate.max(8_000) as f64;
+        Self {
+            step: s / d,
+            phase: 0.0,
+            last_sample: 0.0,
+            has_prev: false,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
+        if input.is_empty() {
+            return Vec::new();
+        }
+        if (self.step - 1.0).abs() < 1e-6 {
+            self.last_sample = input[input.len() - 1];
+            self.has_prev = true;
+            return input.to_vec();
+        }
+        let prev = if self.has_prev {
+            self.last_sample
+        } else {
+            input[0]
+        };
+        let mut out = Vec::with_capacity(((input.len() as f64) / self.step) as usize + 2);
+        while self.phase < input.len() as f64 {
+            let idx = self.phase.floor() as isize;
+            let frac = (self.phase - self.phase.floor()) as f32;
+            let s0 = if idx < 0 { prev } else { input[idx as usize] };
+            let s1 = if (idx + 1) >= input.len() as isize {
+                input[input.len() - 1]
+            } else if idx + 1 < 0 {
+                prev
+            } else {
+                input[(idx + 1) as usize]
+            };
+            out.push((s0 + (s1 - s0) * frac).clamp(-1.0, 1.0));
+            self.phase += self.step;
+        }
+        self.phase -= input.len() as f64;
+        self.last_sample = input[input.len() - 1];
+        self.has_prev = true;
+        out
+    }
+}
+
+#[allow(dead_code)]
 pub fn mix_pcm16_with_mic(system: &[i16], mic: &[i16]) -> Vec<i16> {
     let len = system.len().max(mic.len());
     let mut mixed = Vec::with_capacity(len);
@@ -269,5 +327,20 @@ mod tests {
         }
         let (after, _) = pipe.push_mono_i16_16k(&silent);
         assert!(after.is_empty());
+    }
+
+    #[test]
+    fn linear_resampler_upsamples_16k_and_44k1_to_48k() {
+        let mut up_16 = LinearResampler::new(16_000, 48_000);
+        let input_16k: Vec<f32> = (0..1600).map(|i| (i as f32 * 0.03).sin() * 0.4).collect();
+        let out_48k = up_16.process(&input_16k);
+        assert_eq!(out_48k.len(), 4800);
+        assert!(out_48k.iter().all(|s| s.is_finite() && *s <= 1.0 && *s >= -1.0));
+
+        let mut up_441 = LinearResampler::new(44_100, 48_000);
+        let input_441: Vec<f32> = (0..4410).map(|i| (i as f32 * 0.02).cos() * 0.5).collect();
+        let out_441 = up_441.process(&input_441);
+        assert!((out_441.len() as isize - 4800).abs() <= 2);
+        assert!(out_441.iter().all(|s| s.is_finite()));
     }
 }
