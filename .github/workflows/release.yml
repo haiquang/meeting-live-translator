@@ -1,0 +1,85 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (defaults to current ref or latest v* tag)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Test & Publish macOS Release
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+
+      - name: Resolve release tag & version
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [[ -z "$TAG" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ -z "$TAG" ]]; then
+            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "Error: Could not resolve a v* release tag." >&2
+            exit 1
+          fi
+          APP_VERSION="${TAG#v}"
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG=${TAG}, APP_VERSION=${APP_VERSION}"
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build & sign macOS app bundle
+        run: |
+          APP_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh --no-open
+          codesign --verify --deep --strict build/MeetingLiveTranslator.app
+
+      - name: Package release archive & SHA-256 checksums
+        run: |
+          mkdir -p dist
+          ZIP_NAME="MeetingLiveTranslator-${RELEASE_TAG}-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/MeetingLiveTranslator.app "dist/${ZIP_NAME}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > SHA256SUMS.txt)
+          echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES_FILE="docs/releases/${RELEASE_TAG}.md"
+          NOTES_ARGS=(--generate-notes)
+          if [[ -f "$NOTES_FILE" ]]; then
+            awk 'NR==1 && $0 ~ /^# / { next } NR==2 && $0 == "" { next } { print }' "$NOTES_FILE" > /tmp/release-notes.md
+            NOTES_ARGS=(--notes-file /tmp/release-notes.md)
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP_PATH" dist/SHA256SUMS.txt --clobber
+            gh release edit "$RELEASE_TAG" --title "Meeting Live Translator ${RELEASE_TAG}" "${NOTES_ARGS[@]}"
+          else
+            gh release create "$RELEASE_TAG" "$ZIP_PATH" dist/SHA256SUMS.txt \
+              --title "Meeting Live Translator ${RELEASE_TAG}" \
+              --latest \
+              "${NOTES_ARGS[@]}"
+          fi
