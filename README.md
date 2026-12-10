@@ -101,6 +101,14 @@ Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên
 
 - Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Team Roles:** `@haiquang` (Repository Owner, Maintainer, Committer, Reviewer & Release Approver — GitHub account protected with Multi-Factor Authentication).
+- **Signing Scope & Build Integrity:** Only Windows installer binaries (`.exe` / `.msi`) built directly from this public repository's source code on official GitHub-hosted runners (`windows-latest`) via [`.github/workflows/release.yml`](.github/workflows/release.yml) are submitted for signing. Upstream third-party binaries or locally built artifacts are never signed.
+- **Privacy & Security:** This open-source project contains no proprietary code, telemetry, analytics, or bundled adware. Audio and transcript data are transmitted solely to the Google Gemini API endpoint configured by the end user with their own API key; optional session transcripts (`.md`) are saved strictly locally.
+
 ## License
 
 Dự án được phát hành theo giấy phép **GNU General Public License v3.0 (GPLv3)** — xem chi tiết trong [LICENSE](LICENSE).
