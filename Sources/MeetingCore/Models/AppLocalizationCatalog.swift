@@ -2044,6 +2044,38 @@ public enum AppLocalizationCatalog {
             fr: "Compte rendu « {0} » prêt via {1}.",
             es: "Acta «{0}» lista con {1}.",
             de: "Protokoll „{0}“ fertig via {1}."
+        ),
+        "Clear current session?": LocalizedSet(
+            zh: "清空当前会话？",
+            ja: "現在のセッションを消去しますか？",
+            ko: "현재 세션을 지우시겠습니까?",
+            fr: "Effacer la session en cours ?",
+            es: "¿Borrar la sesión actual?",
+            de: "Aktuelle Sitzung löschen?"
+        ),
+        "Clear Session": LocalizedSet(
+            zh: "清空会话",
+            ja: "セッションを消去",
+            ko: "세션 지우기",
+            fr: "Effacer la session",
+            es: "Borrar sesión",
+            de: "Sitzung löschen"
+        ),
+        "Cancel": LocalizedSet(
+            zh: "取消",
+            ja: "キャンセル",
+            ko: "취소",
+            fr: "Annuler",
+            es: "Cancelar",
+            de: "Abbrechen"
+        ),
+        "All transcript, translation, summary notes, and suggested questions currently on screen will be cleared. Auto-saved history (.md) files on disk will not be deleted.": LocalizedSet(
+            zh: "屏幕上显示的所有转录、翻译、摘要笔记和提问建议都将被清空。本地磁盘上已自动保存的历史文件 (.md) 不会被删除。",
+            ja: "画面上の文字起こし、翻訳、要約メモ、質問の提案がすべて消去されます。ディスクに自動保存された履歴ファイル（.md）は削除されません。",
+            ko: "화면에 표시된 모든 받아쓰기, 번역, 요약 메모 및 질문 제안이 지워집니다. 디스크에 자동 저장된 기록(.md) 파일은 삭제되지 않습니다.",
+            fr: "Toutes les transcriptions, traductions, notes de résumé et questions suggérées à l'écran seront effacées. Les fichiers d'historique (.md) enregistrés automatiquement ne seront pas supprimés.",
+            es: "Se borrarán todas las transcripciones, traducciones, notas de resumen y preguntas sugeridas en pantalla. Los archivos de historial (.md) guardados automáticamente no se eliminarán.",
+            de: "Alle angezeigten Transkripte, Übersetzungen, Zusammenfassungen und Fragevorschläge werden gelöscht. Automatisch gespeicherte Verlaufsdateien (.md) auf der Festplatte bleiben erhalten."
         )
     ]
 }

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { MainWorkspace } from './components/MainWorkspace';
 import { MeetingMinutesModal } from './components/MeetingMinutesModal';
@@ -9,6 +9,14 @@ import { useMeetingSession } from './hooks/useMeetingSession';
 
 export const App: React.FC = () => {
   const s = useMeetingSession();
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  const canClear =
+    s.enTranscripts.length > 0 ||
+    s.viTranscripts.length > 0 ||
+    s.summaryNotes.length > 0 ||
+    s.stageSummaries.length > 0 ||
+    s.questionMessages.length > 0;
 
   // Ctrl+Shift+M (or Cmd+Shift+M) toggles Mini / Full mode
   useEffect(() => {
@@ -80,7 +88,8 @@ export const App: React.FC = () => {
         onStop={() => void s.stopCapture()}
         onOpenMinutes={() => void s.openMinutesSheet()}
         onOpenMiniMode={() => void s.setWindowMode(true)}
-        onClearSession={s.clearSession}
+        canClear={canClear}
+        onClearSession={() => setShowClearConfirm(true)}
         onOpenSettings={() => s.setIsSettingsOpen(true)}
         t={s.t}
       />
@@ -174,6 +183,55 @@ export const App: React.FC = () => {
         onExport={(fmt) => void s.exportMinutesFile(fmt)}
         t={s.t}
       />
+
+      {showClearConfirm && (
+        <div className="modal-backdrop" onClick={() => setShowClearConfirm(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <strong style={{ fontSize: 14 }}>
+                {s.t('Xóa nội dung phiên hiện tại?', 'Clear current session?')}
+              </strong>
+              <button
+                type="button"
+                className="ctrl-btn"
+                style={{ padding: '0 7px' }}
+                onClick={() => setShowClearConfirm(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+              {s.t(
+                'Toàn bộ transcript, bản dịch, tóm tắt và gợi ý câu hỏi đang hiển thị trên màn hình sẽ bị xóa. File lịch sử đã tự động lưu (.md) trên máy vẫn được giữ nguyên.',
+                'All transcript, translation, summary notes, and suggested questions currently on screen will be cleared. Auto-saved history (.md) files on disk will not be deleted.'
+              )}
+            </div>
+            <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="ctrl-btn"
+                onClick={() => setShowClearConfirm(false)}
+              >
+                {s.t('Hủy', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                className="ctrl-btn ctrl-btn-danger"
+                onClick={() => {
+                  s.clearSession();
+                  setShowClearConfirm(false);
+                }}
+              >
+                {s.t('Xóa phiên', 'Clear Session')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

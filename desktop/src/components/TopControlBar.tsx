@@ -32,6 +32,7 @@ interface Props {
   onStop: () => void;
   onOpenMinutes: () => void;
   onOpenMiniMode: () => void;
+  canClear: boolean;
   onClearSession: () => void;
   onOpenSettings: () => void;
   t: (vi: string, en: string) => string;
@@ -53,6 +54,7 @@ export const TopControlBar: React.FC<Props> = ({
   onStop,
   onOpenMinutes,
   onOpenMiniMode,
+  canClear,
   onClearSession,
   onOpenSettings,
   t,
@@ -180,6 +182,7 @@ export const TopControlBar: React.FC<Props> = ({
         <button
           type="button"
           className="ctrl-btn"
+          disabled={!canClear}
           onClick={onClearSession}
           title={t('Xóa nội dung phiên hiện tại', 'Clear current session')}
         >

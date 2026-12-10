@@ -92,6 +92,8 @@ jobs:
           echo "APP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -169,6 +171,8 @@ jobs:
             file
 
       - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

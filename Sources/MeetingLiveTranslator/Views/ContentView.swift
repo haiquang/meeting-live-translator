@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var showOpacityPopover = false
     @State private var showDomainPopover = false
     @State private var showMinutesSheet = false
+    @State private var showClearConfirm = false
     @State private var autoScrollEN = true
     @State private var autoScrollVI = true
     @State private var autoScrollSummary = true
@@ -26,6 +27,13 @@ struct ContentView: View {
     @State private var dragStartBottomLeftWidth: CGFloat?
 
     private var bgAlpha: Double { settings.fullModeOpacity }
+    private var hasSessionContent: Bool {
+        !viewModel.enEntries.isEmpty ||
+        !viewModel.viEntries.isEmpty ||
+        !viewModel.summaryNotes.isEmpty ||
+        !viewModel.stageSummaries.isEmpty ||
+        !viewModel.questionMessages.isEmpty
+    }
     private var isTransparent: Bool { bgAlpha < 0.99 }
     private var textShadow: Color { isTransparent ? Color.black.opacity(0.65) : .clear }
     private var borderStroke: Color { isTransparent ? StudioTheme.elevatedBorder : StudioTheme.hairline }
@@ -224,6 +232,19 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showMinutesSheet) {
             MeetingMinutesSheet(viewModel: viewModel, settings: settings)
+        }
+        .alert(t("Xóa nội dung phiên hiện tại?", "Clear current session?"), isPresented: $showClearConfirm) {
+            Button(t("Xóa phiên", "Clear Session"), role: .destructive) {
+                viewModel.clearSession()
+            }
+            Button(t("Hủy", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                t(
+                    "Toàn bộ transcript, bản dịch, tóm tắt và gợi ý câu hỏi đang hiển thị trên màn hình sẽ bị xóa. File lịch sử đã tự động lưu (.md) trên máy vẫn được giữ nguyên.",
+                    "All transcript, translation, summary notes, and suggested questions currently on screen will be cleared. Auto-saved history (.md) files on disk will not be deleted."
+                )
+            )
         }
     }
 
@@ -429,9 +450,10 @@ struct ContentView: View {
 
                 StudioIconButton(
                     systemName: "trash",
-                    tooltip: t("Xóa nội dung phiên hiện tại", "Clear current session")
+                    tooltip: t("Xóa nội dung phiên hiện tại", "Clear current session"),
+                    isDisabled: !hasSessionContent
                 ) {
-                    viewModel.clearSession()
+                    showClearConfirm = true
                 }
 
                 StudioIconButton(
