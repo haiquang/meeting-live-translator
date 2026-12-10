@@ -1,6 +1,6 @@
 # Meeting Live Translator (`v0.2.0`)
 
-Ứng dụng native macOS (`SwiftUI` + `ScreenCaptureKit` + Gemini Live API) giúp ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh (BlackHole) hay đưa bot vào phòng họp.
+Ứng dụng desktop đa nền tảng cho **macOS** (`SwiftUI` + `ScreenCaptureKit`), **Windows** (`Tauri v2` + WASAPI Loopback) và **Ubuntu / Linux** (`Tauri v2` + PipeWire / PulseAudio Monitor) sử dụng Gemini Live API để ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh ảo hay đưa bot vào phòng họp.
 
 ## Kiến trúc 100% Free Tier (Google AI Studio)
 
@@ -48,6 +48,8 @@
 
 ## Yêu cầu & Cách build / chạy
 
+### 1. macOS Native (`Sources/`, SwiftUI)
+
 - macOS `14.0` trở lên (Apple Silicon / Intel), Swift `5.10+` / Xcode.
 
 ```bash
@@ -57,11 +59,33 @@ cd ~/Works/meeting-live-translator
 
 Lệnh trên sẽ build bản release, đóng gói `build/MeetingLiveTranslator.app`, ký ad-hoc, reset quyền ScreenCapture cũ để tránh lệch chữ ký và tự động mở app.
 
-Hoặc chạy bộ kiểm thử đơn vị:
+Hoặc chạy bộ kiểm thử đơn vị macOS:
 
 ```bash
 swift test
 ```
+
+### 2. Windows & Ubuntu Edition (`desktop/`, Tauri v2 + React)
+
+- **Windows 10 / 11:** Thu âm trực tiếp qua **WASAPI Loopback** (không cần Virtual Audio Cable / VB-Cable). Cần Rust `1.77+`, Node.js `22+`, `pnpm` và WebView2 (có sẵn trên Windows 10/11).
+- **Ubuntu 22.04 / 24.04 (PipeWire / PulseAudio):** Thu âm qua monitor nguồn phát (`parec` trong `pulseaudio-utils` hoặc `pw-cat`). Cài các gói hệ thống trước khi build:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf pulseaudio-utils
+```
+
+Chạy kiểm thử & build frontend / gói cài đặt `.exe` / `.msi` / `.deb` / `.AppImage`:
+
+```bash
+cd ~/Works/meeting-live-translator/desktop
+pnpm install
+pnpm typecheck && pnpm test
+pnpm tauri dev     # Chạy thử nghiệm trên máy Windows / Ubuntu
+pnpm tauri build   # Đóng gói installer cho hệ điều hành hiện tại
+```
+
+GitHub Actions (`.github/workflows/desktop-ci.yml` và `.github/workflows/release.yml`) tự động kiểm tra và đóng gói cả 3 nền tảng **macOS (`.zip`)**, **Windows (`.exe` / `.msi`)** và **Ubuntu (`.deb` / `.AppImage`)** mỗi khi phát hành tag `v*`.
 
 ## Cấp quyền lần đầu trên macOS
 

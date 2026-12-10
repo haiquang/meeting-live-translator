@@ -16,3 +16,9 @@ build/
 # Local environment / secrets
 .env
 .env.*
+
+# Cross-platform desktop app (Tauri + Vite)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/.vite/

@@ -1,0 +1,426 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  APP_LANGUAGE_OPTIONS,
+  appLanguageDisplayName,
+  formatLocalized,
+  parseAppLanguage,
+  resolveConcreteLanguage,
+  translateText,
+} from '../models/appLanguage';
+import {
+  DEFAULT_TRANSLATION_DOMAIN_ID,
+  resolveTranslationDomain,
+  searchTranslationDomains,
+  TRANSLATION_DOMAINS,
+} from '../models/domains';
+import { LOCALIZATION_CATALOG } from '../models/localizationCatalog';
+import {
+  DEFAULT_MINUTES_MODEL,
+  DEFAULT_SUMMARY_MODEL,
+  DEFAULT_TRANSLATE_MODEL,
+  matchingPresetModelID,
+  MINUTES_MODELS,
+  SUMMARY_MODELS,
+  TRANSLATE_MODELS,
+} from '../models/modelCatalog';
+import {
+  MeetingExportFormatter,
+  MeetingHistoryParser,
+  MeetingMinutesFormatter,
+  SummaryBulletParser,
+} from '../services/formatters';
+import { buildMinutesModelChain, executeWithRetryAndFallback } from '../services/geminiMinutesClient';
+import {
+  buildIntervalNotesPrompt,
+  buildMeetingMinutesGenerateContentBody,
+  buildSpokenQuestionPrompt,
+  buildSummarySetupJSON,
+  buildTranslateSetupJSON,
+  geminiGenerateContentURL,
+  geminiWebSocketURL,
+  parseGenerateContentResponse,
+  parseServerMessage,
+} from '../services/geminiProtocol';
+import { ReconnectAudioBuffer } from '../services/liveClients';
+import { exportDOCX, exportPDF } from '../services/minutesExporter';
+
+describe('geminiProtocol', () => {
+  it('builds WebSocket and REST URLs cleanly', () => {
+    expect(geminiWebSocketURL('abc+123')).toContain('BidiGenerateContent?key=abc%2B123');
+    expect(geminiGenerateContentURL('models/gemini-4-hydrogen')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent'
+    );
+  });
+
+  it('builds translate setup payload with domain & glossary and respects enableTranslationOutput=false', () => {
+    const withTranslation = JSON.parse(
+      buildTranslateSetupJSON({
+        model: 'models/gemini-4-live-translate',
+        targetLanguageCode: 'vi',
+        translationDomainID: 'software_it',
+        glossary: 'OKR = Mục tiêu & Kết quả',
+        enableTranslationOutput: true,
+      })
+    );
+    const instrOn = withTranslation.setup.systemInstruction.parts[0].text as string;
+    expect(withTranslation.setup.outputAudioTranscription).toEqual({});
+    expect(instrOn).toContain('Software Engineering');
+    expect(instrOn).toContain('OKR = Mục tiêu & Kết quả');
+
+    const transcriptOnly = JSON.parse(
+      buildTranslateSetupJSON({
+        model: 'models/gemini-4-live-translate',
+        targetLanguageCode: 'vi',
+        glossary: '',
+        enableTranslationOutput: false,
+      })
+    );
+    expect(transcriptOnly.setup.outputAudioTranscription).toBeUndefined();
+  });
+
+  it('builds summary setup, interval prompts, question coach prompt, and minutes body', () => {
+    const sumSetup = JSON.parse(
+      buildSummarySetupJSON({
+        model: 'models/gemini-4-live',
+        targetLanguageCode: 'ja',
+        glossary: '',
+        useAudioModality: false,
+      })
+    );
+    expect(sumSetup.setup.generationConfig.responseModalities).toEqual(['TEXT']);
+
+    const intervalPrompt = buildIntervalNotesPrompt({
+      previousContextLines: ['Before window sentence'],
+      windowLines: ['We finalized the migration cutoff at 10 PM UTC.'],
+      timeRangeLabel: '00:30 – 01:00',
+      glossary: '',
+      targetLanguageCode: 'vi',
+      translationDomainID: 'software_it',
+    });
+    expect(intervalPrompt).toContain('[00:30 – 01:00]');
+    expect(intervalPrompt).toContain('Before window sentence');
+
+    const questionPrompt = buildSpokenQuestionPrompt({
+      userIdea: 'Ask about rollback window',
+      summaryNotesText: ['[00:00 – 00:30] Migration set for Thursday'],
+      recentOriginalLines: ['Schema validation ends Thursday afternoon.'],
+      glossary: '',
+    });
+    expect(questionPrompt).toContain('Ask about rollback window');
+
+    const body = JSON.parse(
+      buildMeetingMinutesGenerateContentBody({
+        model: 'gemini-4-hydrogen',
+        targetLanguageCode: 'vi',
+        translationDomainID: 'software_it',
+        stageSummariesText: ['Chặng 1: Chốt phạm vi API'],
+        recentSummaryNotesText: ['[00:30 – 01:00] Xác nhận timeline'],
+        fallbackTranscriptLines: [],
+        questionHistoryText: ['Hỏi rủi ro rollback'],
+        metadata: {
+          title: 'Architecture Sync',
+          attendeesHint: 'Minh, Lan',
+          endedAtMs: Date.now(),
+          durationSeconds: 180,
+          sourceName: 'WASAPI Loopback',
+          targetLanguageCode: 'vi',
+          translationDomainID: 'software_it',
+        },
+        glossary: 'SLA',
+      })
+    );
+    expect(body.generationConfig.temperature).toBe(0.25);
+    expect(body.contents[0].parts[0].text).toContain('Architecture Sync');
+  });
+
+  it('parses Gemini server messages and generateContent responses', () => {
+    expect(parseServerMessage('{"setupComplete":{}}')).toEqual({ kind: 'setupComplete' });
+    expect(parseServerMessage('{"goAway":{"timeLeft":"10s"}}')).toEqual({
+      kind: 'goAway',
+      timeLeft: '10s',
+    });
+    expect(parseServerMessage('{"error":{"message":"Quota exceeded"}}')).toEqual({
+      kind: 'error',
+      message: 'Quota exceeded',
+    });
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: 'Hello team' },
+            outputTranscription: { text: 'Xin chào cả nhóm' },
+            modelTurn: { parts: [{ text: '- Chào hỏi' }] },
+            turnComplete: true,
+          },
+        })
+      )
+    ).toEqual({
+      kind: 'serverContent',
+      inputText: 'Hello team',
+      outputText: 'Xin chào cả nhóm',
+      modelText: '- Chào hỏi',
+      turnComplete: true,
+      interrupted: false,
+    });
+
+    const okResp = parseGenerateContentResponse(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: '## II. Nội dung chính\n- OK' }] } }],
+      })
+    );
+    expect(okResp).toContain('## II. Nội dung chính');
+  });
+});
+
+describe('ReconnectAudioBuffer', () => {
+  it('bounds retained chunks and drains in order', () => {
+    const buf = new ReconnectAudioBuffer(3);
+    buf.append('a');
+    buf.append('b');
+    buf.append('c');
+    buf.append('d');
+    expect(buf.count).toBe(3);
+    expect(buf.drainAll()).toEqual(['b', 'c', 'd']);
+    expect(buf.count).toBe(0);
+  });
+});
+
+describe('SummaryBulletParser', () => {
+  it('parses bullet lists, strips headers, and falls back to sentence splitting', () => {
+    expect(
+      SummaryBulletParser.parseBullets('Tóm tắt:\n- Chốt ngân sách\n• Xác nhận KPI\n3. Giao deadline')
+    ).toEqual(['Chốt ngân sách', 'Xác nhận KPI', 'Giao deadline']);
+
+    expect(
+      SummaryBulletParser.parseBullets('Team approved Q3 scope. Release moves to Friday.')
+    ).toEqual(['Team approved Q3 scope.', 'Release moves to Friday.']);
+  });
+});
+
+describe('TranslationDomain catalog', () => {
+  it('exposes 26 domains and searches VI/EN/abbreviation keywords', () => {
+    expect(TRANSLATION_DOMAINS).toHaveLength(26);
+    expect(resolveTranslationDomain('unknown-id').id).toBe(DEFAULT_TRANSLATION_DOMAIN_ID);
+
+    const sap = searchTranslationDomains('SAP');
+    expect(sap.some((d) => d.id === 'erp_sap')).toBe(true);
+
+    const healthcare = searchTranslationDomains('y tế');
+    expect(healthcare.some((d) => d.id === 'medical_healthcare')).toBe(true);
+  });
+});
+
+describe('AppLanguage & LOCALIZATION_CATALOG', () => {
+  it('supports 8 concrete languages + system and has 100% populated catalog entries', () => {
+    expect(APP_LANGUAGE_OPTIONS).toHaveLength(9);
+    expect(parseAppLanguage('ja')).toBe('ja');
+    expect(resolveConcreteLanguage('system', 'ko-KR')).toBe('ko');
+    expect(resolveConcreteLanguage('system', 'zh-CN')).toBe('zh-Hans');
+    expect(appLanguageDisplayName('system', 'vi')).toContain('Theo hệ thống');
+
+    const keys = Object.keys(LOCALIZATION_CATALOG);
+    expect(keys.length).toBeGreaterThanOrEqual(340);
+
+    for (const key of keys) {
+      const entry = LOCALIZATION_CATALOG[key];
+      for (const field of ['zh', 'ja', 'ko', 'fr', 'es', 'de'] as const) {
+        expect(entry[field].trim().length, `Missing ${field} for "${key}"`).toBeGreaterThan(0);
+        if (key.includes('{0}')) {
+          expect(entry[field], `Missing {0} placeholder in ${field} for "${key}"`).toContain('{0}');
+        }
+      }
+    }
+
+    expect(translateText('ja', 'Bắt đầu', 'Start')).toBe('開始');
+    expect(formatLocalized('de', 'Hoàn tất bằng {0}.', 'Completed with {0}.', 'Gemini 4')).toBe(
+      'Mit Gemini 4 abgeschlossen.'
+    );
+  });
+});
+
+describe('GeminiModelCatalog & Minutes fallback chain', () => {
+  it('provides expected defaults and fallback order', () => {
+    expect(DEFAULT_TRANSLATE_MODEL).toBe('models/gemini-4-live-translate');
+    expect(DEFAULT_SUMMARY_MODEL).toBe('models/gemini-4-live');
+    expect(DEFAULT_MINUTES_MODEL).toBe('gemini-4-hydrogen');
+    expect(TRANSLATE_MODELS.length).toBeGreaterThanOrEqual(4);
+    expect(SUMMARY_MODELS.length).toBeGreaterThanOrEqual(4);
+    expect(MINUTES_MODELS.length).toBeGreaterThanOrEqual(5);
+
+    expect(matchingPresetModelID('gemini-4-live-translate', TRANSLATE_MODELS)).toBe(
+      'models/gemini-4-live-translate'
+    );
+
+    const chain = buildMinutesModelChain('gemini-4-hydrogen');
+    expect(chain).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemma-4-31b-it']);
+  });
+
+  it('retries and falls back cleanly on transient error', async () => {
+    const calls: string[] = [];
+    const res = await executeWithRetryAndFallback({
+      models: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+      maxAttemptsPerModel: 2,
+      retryDelayMs: 5,
+      operation: async (model) => {
+        calls.push(model);
+        if (model === 'gemini-4-hydrogen') {
+          throw new Error('HTTP 503 temporary unavailable');
+        }
+        return '## II. Nội dung chính\n- OK';
+      },
+    });
+    expect(calls).toEqual(['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.8-flash']);
+    expect(res.usedModel).toBe('gemini-3.8-flash');
+    expect(res.attemptCount).toBe(3);
+  });
+});
+
+describe('MeetingExportFormatter, MeetingHistoryParser & MeetingMinutesFormatter', () => {
+  it('round-trips session markdown through MeetingHistoryParser and strips duplicate header in minutes', () => {
+    const startedAtMs = new Date(2026, 11, 10, 9, 45, 0).getTime();
+    const md = MeetingExportFormatter.markdown({
+      startedAtMs,
+      targetLanguageCode: 'vi',
+      translationDomainID: 'software_it',
+      stageSummaries: [
+        {
+          id: 'st1',
+          stageIndex: 1,
+          elapsedStart: 0,
+          elapsedEnd: 360,
+          coveredNoteCount: 12,
+          bullets: ['Chốt kiến trúc Tauri v2 + React'],
+          rawText: '',
+          createdAtMs: startedAtMs + 360_000,
+        },
+      ],
+      summaryNotes: [
+        {
+          id: 'n1',
+          elapsedStart: 360,
+          elapsedEnd: 390,
+          createdAtMs: startedAtMs + 390_000,
+          bullets: ['Thống nhất WASAPI loopback trên Windows'],
+          rawText: '',
+          isFinal: true,
+        },
+      ],
+      en: [
+        {
+          id: 'e1',
+          timestampMs: startedAtMs + 10_000,
+          text: 'We should support Windows WASAPI and Ubuntu PipeWire.',
+          isFinal: true,
+          isRefined: false,
+        },
+      ],
+      vi: [
+        {
+          id: 'v1',
+          timestampMs: startedAtMs + 10_000,
+          text: 'Chúng ta cần hỗ trợ Windows WASAPI và Ubuntu PipeWire.',
+          isFinal: true,
+          isRefined: true,
+        },
+      ],
+      questionMessages: [
+        {
+          id: 'q1',
+          role: 'user',
+          text: 'Hỏi về PipeWire trên Ubuntu 24.04',
+          timestampMs: startedAtMs + 20_000,
+          isStreaming: false,
+        },
+      ],
+    });
+
+    const parsed = MeetingHistoryParser.parseMarkdown(md, '/tmp/meeting-2026-12-10_09-45-00.md');
+    expect(parsed.hasUsableContent).toBe(true);
+    expect(parsed.translationDomainID).toBe('software_it');
+    expect(parsed.stageSummariesText[0]).toContain('Chốt kiến trúc Tauri v2');
+    expect(parsed.summaryNotesText[0]).toContain('Thống nhất WASAPI');
+    expect(parsed.fallbackTranscriptLines[0]).toContain('Windows WASAPI');
+    expect(parsed.questionTopics).toEqual(['Hỏi về PipeWire trên Ubuntu 24.04']);
+
+    const inspected = MeetingHistoryParser.inspectSession({
+      filePath: '/tmp/meeting-2026-12-10_09-45-00.md',
+      fileName: 'meeting-2026-12-10_09-45-00.md',
+      content: md,
+      fileSizeBytes: md.length,
+      modifiedAtMs: startedAtMs + 400_000,
+    });
+    expect(inspected.summaryCount).toBe(2);
+
+    const assembled = MeetingMinutesFormatter.assemble(
+      {
+        title: 'Desktop Port Kickoff',
+        attendeesHint: 'Quang, Team',
+        startedAtMs,
+        endedAtMs: startedAtMs + 400_000,
+        durationSeconds: 400,
+        sourceName: 'WASAPI Loopback',
+        targetLanguageCode: 'vi',
+        translationDomainID: 'it-software',
+      },
+      '```markdown\n# BIÊN BẢN\n## I. Thông tin chung\n| A | B |\n| :--- | :--- |\n\n## II. Mục tiêu\n- Phát hành bản Windows & Ubuntu.\n```'
+    );
+    expect(assembled).toContain('# BIÊN BẢN CUỘC HỌP');
+    expect(assembled).toContain('**Chủ đề:** Desktop Port Kickoff');
+    expect(assembled).toContain('## II. Mục tiêu');
+    expect(assembled.match(/## I\. Thông tin chung/g)?.length).toBe(1);
+  });
+});
+
+describe('DOCX & PDF A4 Exporters', () => {
+  const sampleMinutes = `# BIÊN BẢN CUỘC HỌP
+**Chủ đề:** Triển khai Meeting Live Translator đa nền tảng
+
+## I. Thông tin chung
+| Mục | Chi tiết |
+| :--- | :--- |
+| **Ngày họp** | 2026-12-10 |
+| **Thành phần tham dự** | Quang, Nhóm Kỹ thuật |
+
+## II. Hành động tiếp theo (Action Items)
+| STT | Đầu việc | Người phụ trách | Thời hạn | Ghi chú |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | Hoàn thiện WASAPI Loopback trên Windows | Team Desktop | 2026-12-12 | Đã kiểm tra UTF-8 tiếng Việt |
+
+> Ghi chú: Tập trung chất lượng âm thanh 16kHz Mono PCM16.
+`;
+
+  it('generates a valid A4 OOXML DOCX archive with fixed table layout', () => {
+    const bytes = exportDOCX(sampleMinutes, 'Biên bản cuộc họp');
+    expect(bytes.length).toBeGreaterThan(1500);
+    // PK\x03\x04 local file header signature
+    expect(bytes[0]).toBe(0x50);
+    expect(bytes[1]).toBe(0x4b);
+    expect(bytes[2]).toBe(0x03);
+    expect(bytes[3]).toBe(0x04);
+
+    const decodedText = new TextDecoder().decode(bytes);
+    expect(decodedText).toContain('word/document.xml');
+    expect(decodedText).toContain('<w:pgSz w:w="11906" w:h="16838"/>');
+    expect(decodedText).toContain('<w:tblLayout w:type="fixed"/>');
+    expect(decodedText).toContain('Triển khai Meeting Live Translator đa nền tảng');
+
+    const tmpDocx = path.join(os.tmpdir(), `mlt-verify-${Date.now()}.docx`);
+    try {
+      fs.writeFileSync(tmpDocx, bytes);
+      execFileSync('python3', ['-m', 'zipfile', '-t', tmpDocx], { stdio: 'pipe' });
+    } finally {
+      if (fs.existsSync(tmpDocx)) fs.unlinkSync(tmpDocx);
+    }
+  });
+
+  it('generates a valid A4 PDF document via pdfmake', async () => {
+    const bytes = await exportPDF(sampleMinutes, 'Biên bản cuộc họp');
+    expect(bytes.length).toBeGreaterThan(1500);
+    const header = new TextDecoder().decode(bytes.slice(0, 8));
+    expect(header.startsWith('%PDF-')).toBe(true);
+  });
+});

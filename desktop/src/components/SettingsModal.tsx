@@ -1,0 +1,441 @@
+import React, { useMemo } from 'react';
+import { ExternalLink, FolderOpen, RotateCcw, X } from 'lucide-react';
+import {
+  APP_LANGUAGE_OPTIONS,
+  AppLanguageCode,
+  appLanguageDisplayName,
+} from '../models/appLanguage';
+import {
+  domainLocalizedDisplayName,
+  TRANSLATION_DOMAINS,
+} from '../models/domains';
+import {
+  formatModelOptionLabel,
+  matchingPresetModelID,
+  MINUTES_MODELS,
+  SUMMARY_MODELS,
+  TRANSLATE_MODELS,
+} from '../models/modelCatalog';
+import { AppSettings } from '../models/settings';
+import { PlatformOS, TARGET_LANGUAGES } from '../models/types';
+import { PlatformBridge } from '../services/platformBridge';
+
+interface Props {
+  open: boolean;
+  settings: AppSettings;
+  uiLanguage: AppLanguageCode;
+  platformOS: PlatformOS;
+  onUpdate: (patch: Partial<AppSettings>) => void;
+  onResetModels: () => void;
+  onClose: () => void;
+  t: (vi: string, en: string) => string;
+}
+
+const CUSTOM_OPTION = '__custom__';
+
+export const SettingsModal: React.FC<Props> = ({
+  open,
+  settings,
+  uiLanguage,
+  platformOS,
+  onUpdate,
+  onResetModels,
+  onClose,
+  t,
+}) => {
+  const translatePreset = useMemo(
+    () => matchingPresetModelID(settings.translateModel, TRANSLATE_MODELS),
+    [settings.translateModel]
+  );
+  const summaryPreset = useMemo(
+    () => matchingPresetModelID(settings.summaryModel, SUMMARY_MODELS),
+    [settings.summaryModel]
+  );
+  const minutesPreset = useMemo(
+    () => matchingPresetModelID(settings.minutesModel, MINUTES_MODELS),
+    [settings.minutesModel]
+  );
+
+  if (!open) return null;
+
+  const chooseFolder = async () => {
+    const dir = await PlatformBridge.chooseDirectoryDialog(
+      settings.autoSaveDirectoryPath || undefined
+    );
+    if (dir) {
+      onUpdate({ autoSaveDirectoryPath: dir });
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <strong style={{ fontSize: 14 }}>
+            {t('Cài đặt Meeting Live Translator', 'Meeting Live Translator Settings')}
+          </strong>
+          <button
+            type="button"
+            className="ctrl-btn"
+            style={{ padding: '0 7px' }}
+            onClick={onClose}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {/* API Key */}
+          <section className="settings-section">
+            <div className="settings-section-title">Gemini API Key (Free Tier)</div>
+            <input
+              type="password"
+              className="field-input"
+              value={settings.apiKey}
+              onChange={(e) => onUpdate({ apiKey: e.target.value })}
+              placeholder={t(
+                'Dán AIza... Gemini API Key của bạn vào đây',
+                'Paste your AIza... Gemini API Key here'
+              )}
+            />
+            <div className="field-row">
+              <button
+                type="button"
+                className="ctrl-btn"
+                onClick={() =>
+                  void PlatformBridge.openExternalURL('https://aistudio.google.com/apikey')
+                }
+              >
+                <ExternalLink size={12} />
+                <span>{t('Lấy Gemini API Key miễn phí tại Google AI Studio', 'Get free Gemini API Key on Google AI Studio')}</span>
+              </button>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                {t('Key được lưu cục bộ trên máy bạn', 'Key is stored locally on your machine')}
+              </span>
+            </div>
+          </section>
+
+          {/* App UI Language */}
+          <section className="settings-section">
+            <div className="settings-section-title">{t('Ngôn ngữ ứng dụng', 'App Language')}</div>
+            <div className="field-row">
+              <span>{t('Ngôn ngữ giao diện', 'Interface Language')}</span>
+              <select
+                className="ctrl-select"
+                style={{ maxWidth: 260 }}
+                value={settings.appLanguageCode}
+                onChange={(e) => onUpdate({ appLanguageCode: e.target.value as AppLanguageCode })}
+              >
+                {APP_LANGUAGE_OPTIONS.map((code) => (
+                  <option key={code} value={code}>
+                    {appLanguageDisplayName(code, settings.appLanguageCode)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          {/* Translation & Summary */}
+          <section className="settings-section">
+            <div className="settings-section-title">
+              {t('Dịch thuật & Tóm tắt trực tiếp', 'Live Translation & Summary')}
+            </div>
+
+            <div className="field-row">
+              <span>{t('Ngôn ngữ dịch đích mặc định', 'Default Target Translation Language')}</span>
+              <select
+                className="ctrl-select"
+                style={{ maxWidth: 240 }}
+                value={settings.targetLanguageCode}
+                onChange={(e) => onUpdate({ targetLanguageCode: e.target.value })}
+              >
+                {TARGET_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {uiLanguage === 'vi' ? l.displayNameVI : l.displayNameNative}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field-row">
+              <span>{t('Chuyên ngành mặc định', 'Default Translation Domain')}</span>
+              <select
+                className="ctrl-select"
+                style={{ maxWidth: 240 }}
+                value={settings.translationDomainID}
+                onChange={(e) => onUpdate({ translationDomainID: e.target.value })}
+              >
+                {TRANSLATION_DOMAINS.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {domainLocalizedDisplayName(d, uiLanguage)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="field-row" style={{ cursor: 'pointer' }}>
+              <span>{t('Bật dịch trực tiếp sang ngôn ngữ đích', 'Enable live translation')}</span>
+              <input
+                type="checkbox"
+                checked={settings.enableLiveTranslation}
+                onChange={(e) => onUpdate({ enableLiveTranslation: e.target.checked })}
+              />
+            </label>
+
+            <label className="field-row" style={{ cursor: 'pointer' }}>
+              <span>{t('Tinh chỉnh bản dịch theo ngữ cảnh (2-pass Refiner)', 'Context-aware 2-pass translation refiner')}</span>
+              <input
+                type="checkbox"
+                checked={settings.enableContextRefiner}
+                onChange={(e) => onUpdate({ enableContextRefiner: e.target.checked })}
+              />
+            </label>
+
+            <div className="field-row">
+              <span>
+                {t('Chu kỳ chốt ý chính tóm tắt:', 'Summary checkpoint interval:')}{' '}
+                <strong>{settings.summaryIntervalSeconds}s</strong>
+              </span>
+              <input
+                type="range"
+                min={20}
+                max={60}
+                step={5}
+                value={settings.summaryIntervalSeconds}
+                onChange={(e) => onUpdate({ summaryIntervalSeconds: Number(e.target.value) })}
+              />
+            </div>
+
+            <div>
+              <div style={{ marginBottom: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
+                {t('Thuật ngữ riêng (Glossary / Context)', 'Custom Glossary / Project Terms')}
+              </div>
+              <textarea
+                className="field-textarea"
+                value={settings.glossaryContext}
+                onChange={(e) => onUpdate({ glossaryContext: e.target.value })}
+                placeholder="VD: OKR = Mục tiêu & Kết quả then chốt&#10;Sprint = Chu kỳ phát triển 2 tuần"
+              />
+            </div>
+          </section>
+
+          {/* AI Models */}
+          <section className="settings-section">
+            <div className="field-row">
+              <div className="settings-section-title">{t('Mô hình AI (Models)', 'AI Models')}</div>
+              <button type="button" className="ctrl-btn" onClick={onResetModels}>
+                <RotateCcw size={12} />
+                <span>{t('Khôi phục mặc định', 'Reset to defaults')}</span>
+              </button>
+            </div>
+
+            {/* Translate Model */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="field-row">
+                <span>{t('Dịch & Transcript trực tiếp', 'Live Transcription & Translation')}</span>
+                <select
+                  className="ctrl-select"
+                  style={{ maxWidth: 280 }}
+                  value={translatePreset ?? CUSTOM_OPTION}
+                  onChange={(e) => {
+                    if (e.target.value !== CUSTOM_OPTION) {
+                      onUpdate({ translateModel: e.target.value });
+                    }
+                  }}
+                >
+                  {TRANSLATE_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatModelOptionLabel(m, uiLanguage)}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_OPTION}>
+                    {t('Tùy chỉnh (nhập model ID)...', 'Custom (enter model ID)...')}
+                  </option>
+                </select>
+              </div>
+              <input
+                type="text"
+                className="field-input"
+                value={settings.translateModel}
+                onChange={(e) => onUpdate({ translateModel: e.target.value })}
+                placeholder="models/gemini-4-live-translate"
+              />
+            </div>
+
+            {/* Summary Model */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="field-row">
+                <span>{t('Tóm tắt, Tinh chỉnh & Gợi ý câu hỏi', 'Summary, Context Refiner & Question Coach')}</span>
+                <select
+                  className="ctrl-select"
+                  style={{ maxWidth: 280 }}
+                  value={summaryPreset ?? CUSTOM_OPTION}
+                  onChange={(e) => {
+                    if (e.target.value !== CUSTOM_OPTION) {
+                      onUpdate({ summaryModel: e.target.value });
+                    }
+                  }}
+                >
+                  {SUMMARY_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatModelOptionLabel(m, uiLanguage)}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_OPTION}>
+                    {t('Tùy chỉnh (nhập model ID)...', 'Custom (enter model ID)...')}
+                  </option>
+                </select>
+              </div>
+              <input
+                type="text"
+                className="field-input"
+                value={settings.summaryModel}
+                onChange={(e) => onUpdate({ summaryModel: e.target.value })}
+                placeholder="models/gemini-4-live"
+              />
+            </div>
+
+            {/* Minutes Model */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="field-row">
+                <span>{t('Tạo Biên bản cuộc họp (chính)', 'Meeting Minutes Model (Primary)')}</span>
+                <select
+                  className="ctrl-select"
+                  style={{ maxWidth: 280 }}
+                  value={minutesPreset ?? CUSTOM_OPTION}
+                  onChange={(e) => {
+                    if (e.target.value !== CUSTOM_OPTION) {
+                      onUpdate({ minutesModel: e.target.value });
+                    }
+                  }}
+                >
+                  {MINUTES_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatModelOptionLabel(m, uiLanguage)}
+                    </option>
+                  ))}
+                  <option value={CUSTOM_OPTION}>
+                    {t('Tùy chỉnh (nhập model ID)...', 'Custom (enter model ID)...')}
+                  </option>
+                </select>
+              </div>
+              <input
+                type="text"
+                className="field-input"
+                value={settings.minutesModel}
+                onChange={(e) => onUpdate({ minutesModel: e.target.value })}
+                placeholder="gemini-4-hydrogen"
+              />
+            </div>
+          </section>
+
+          {/* Auto-save & Privacy */}
+          <section className="settings-section">
+            <div className="settings-section-title">
+              {t('Tự động lưu & Cửa sổ hiển thị', 'Auto-Save & Window Appearance')}
+            </div>
+
+            <label className="field-row" style={{ cursor: 'pointer' }}>
+              <span>{t('Tự động lưu lịch sử cuộc họp (.md)', 'Auto-save meeting sessions (.md)')}</span>
+              <input
+                type="checkbox"
+                checked={settings.enableAutoSave}
+                onChange={(e) => onUpdate({ enableAutoSave: e.target.checked })}
+              />
+            </label>
+
+            <div className="field-row">
+              <input
+                type="text"
+                className="field-input"
+                value={settings.autoSaveDirectoryPath}
+                onChange={(e) => onUpdate({ autoSaveDirectoryPath: e.target.value })}
+              />
+              <button type="button" className="ctrl-btn" onClick={() => void chooseFolder()}>
+                <FolderOpen size={13} />
+                <span>{t('Chọn...', 'Browse...')}</span>
+              </button>
+              <button
+                type="button"
+                className="ctrl-btn"
+                onClick={() => void PlatformBridge.openDirectory(settings.autoSaveDirectoryPath)}
+                disabled={!settings.autoSaveDirectoryPath}
+              >
+                <span>{t('Mở', 'Open')}</span>
+              </button>
+            </div>
+
+            <label className="field-row" style={{ cursor: 'pointer' }}>
+              <span>{t('Chặn gửi im lặng lên Gemini (Silence Gate)', 'Skip sending silence to Gemini (Silence Gate)')}</span>
+              <input
+                type="checkbox"
+                checked={settings.enableSilenceGate}
+                onChange={(e) => onUpdate({ enableSilenceGate: e.target.checked })}
+              />
+            </label>
+
+            <label className="field-row" style={{ cursor: 'pointer' }}>
+              <span>{t('Ẩn app khi chia sẻ màn hình (Hide from Screen Share)', 'Hide window during screen sharing')}</span>
+              <input
+                type="checkbox"
+                checked={settings.hideFromScreenShare}
+                onChange={(e) => onUpdate({ hideFromScreenShare: e.target.checked })}
+              />
+            </label>
+
+            <div className="field-row">
+              <span>
+                {t('Độ mờ nền cửa sổ chính:', 'Main window opacity:')}{' '}
+                <strong>{Math.round(settings.fullModeOpacity * 100)}%</strong>
+              </span>
+              <input
+                type="range"
+                min={0.55}
+                max={1}
+                step={0.05}
+                value={settings.fullModeOpacity}
+                onChange={(e) => onUpdate({ fullModeOpacity: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="field-row">
+              <span>
+                {t('Độ mờ nền Mini Bar:', 'Mini Bar opacity:')}{' '}
+                <strong>{Math.round(settings.miniOpacity * 100)}%</strong>
+              </span>
+              <input
+                type="range"
+                min={0.45}
+                max={1}
+                step={0.05}
+                value={settings.miniOpacity}
+                onChange={(e) => onUpdate({ miniOpacity: Number(e.target.value) })}
+              />
+            </div>
+
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              {platformOS === 'linux'
+                ? t(
+                    'Ubuntu / Linux: App sử dụng PipeWire / PulseAudio monitor (.monitor) qua parec / pw-record để thu âm thanh cuộc họp.',
+                    'Ubuntu / Linux: Captures system playback via PipeWire / PulseAudio monitor sources (parec / pw-record).'
+                  )
+                : t(
+                    'Windows: App sử dụng WASAPI Loopback trực tiếp từ thiết bị phát, không cần cài driver âm thanh ảo.',
+                    'Windows: Captures system playback natively via WASAPI Loopback — no virtual audio cable required.'
+                  )}
+            </div>
+          </section>
+        </div>
+
+        <div className="modal-footer">
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            Meeting Live Translator · Cross-Platform Edition (GPLv3)
+          </span>
+          <button type="button" className="ctrl-btn ctrl-btn-primary" onClick={onClose}>
+            {t('Xong', 'Done')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

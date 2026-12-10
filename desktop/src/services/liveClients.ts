@@ -1,0 +1,1013 @@
+import { DEFAULT_TRANSLATION_DOMAIN_ID } from '../models/domains';
+import { ConnectionState } from '../models/types';
+import {
+  buildClientTextTurnJSON,
+  buildIntervalNotesPrompt,
+  buildQuestionCoachSetupJSON,
+  buildSpokenQuestionPrompt,
+  buildRealtimeAudioJSON,
+  buildRefineSetupJSON,
+  buildRefineTranslationPrompt,
+  buildStageCompressionPrompt,
+  buildSummarySetupJSON,
+  buildTranslateSetupJSON,
+  geminiWebSocketURL,
+  parseServerMessage,
+} from './geminiProtocol';
+
+async function decodeWsData(data: unknown): Promise<string | null> {
+  if (typeof data === 'string') return data;
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    return await data.text();
+  }
+  if (data instanceof ArrayBuffer) {
+    return new TextDecoder().decode(data);
+  }
+  return null;
+}
+
+export class ReconnectAudioBuffer {
+  private readonly maxChunks: number;
+  private chunks: string[] = [];
+
+  constructor(maxChunks = 30) {
+    this.maxChunks = Math.max(1, maxChunks);
+  }
+
+  append(chunkBase64: string): void {
+    this.chunks.push(chunkBase64);
+    if (this.chunks.length > this.maxChunks) {
+      this.chunks.splice(0, this.chunks.length - this.maxChunks);
+    }
+  }
+
+  drainAll(): string[] {
+    const drained = this.chunks;
+    this.chunks = [];
+    return drained;
+  }
+
+  clear(): void {
+    this.chunks = [];
+  }
+
+  get count(): number {
+    return this.chunks.length;
+  }
+}
+
+export class LiveTranslateClient {
+  onStateChange?: (state: ConnectionState) => void;
+  onInputTranscript?: (text: string) => void;
+  onOutputTranslation?: (text: string) => void;
+  onTurnComplete?: () => void;
+
+  private ws: WebSocket | null = null;
+  private isSetupComplete = false;
+  private isConnecting = false;
+  private shouldReconnect = false;
+  private retryAttempt = 0;
+  private readonly maxRetries = 6;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private audioBuffer = new ReconnectAudioBuffer(30);
+
+  private apiKey = '';
+  private model = 'models/gemini-4-live-translate';
+  private targetLanguageCode = 'vi';
+  private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
+  private glossary = '';
+  private enableTranslationOutput = true;
+
+  get isTranslationOutputEnabled(): boolean {
+    return this.enableTranslationOutput;
+  }
+
+  connect(params: {
+    apiKey: string;
+    model: string;
+    targetLanguageCode: string;
+    translationDomainID?: string;
+    glossary: string;
+    enableTranslationOutput?: boolean;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.targetLanguageCode = params.targetLanguageCode;
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.enableTranslationOutput = params.enableTranslationOutput ?? true;
+    this.shouldReconnect = true;
+    this.retryAttempt = 0;
+    this.audioBuffer.clear();
+    this.openSocket();
+  }
+
+  disconnect(): void {
+    this.shouldReconnect = false;
+    this.clearReconnectTimer();
+    this.audioBuffer.clear();
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'disconnected' });
+  }
+
+  resetTransport(): void {
+    this.clearReconnectTimer();
+    this.closeSocket();
+    if (!this.shouldReconnect) {
+      this.onStateChange?.({ kind: 'disconnected' });
+    }
+  }
+
+  reconnectNowIfNeeded(): void {
+    if (!this.shouldReconnect || !this.apiKey) return;
+    if (this.ws && this.isSetupComplete && this.ws.readyState === WebSocket.OPEN) return;
+    this.clearReconnectTimer();
+    this.retryAttempt = 0;
+    this.openSocket();
+  }
+
+  sendAudioChunk(pcm16Base64: string): void {
+    if (!this.shouldReconnect) return;
+    if (!this.ws || !this.isSetupComplete || this.ws.readyState !== WebSocket.OPEN) {
+      this.audioBuffer.append(pcm16Base64);
+      return;
+    }
+    try {
+      this.ws.send(buildRealtimeAudioJSON(pcm16Base64));
+    } catch {
+      this.audioBuffer.append(pcm16Base64);
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private closeSocket(): void {
+    this.isSetupComplete = false;
+    this.isConnecting = false;
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close(1000);
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  }
+
+  private openSocket(): void {
+    if (!this.shouldReconnect || !this.apiKey || this.isConnecting) return;
+    this.closeSocket();
+    this.isConnecting = true;
+    this.onStateChange?.({ kind: this.retryAttempt > 0 ? 'reconnecting' : 'connecting' });
+
+    const socket = new WebSocket(geminiWebSocketURL(this.apiKey));
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
+      this.isConnecting = false;
+      try {
+        const setup = buildTranslateSetupJSON({
+          model: this.model,
+          targetLanguageCode: this.targetLanguageCode,
+          translationDomainID: this.translationDomainID,
+          glossary: this.glossary,
+          enableTranslationOutput: this.enableTranslationOutput,
+        });
+        socket.send(setup);
+      } catch (err) {
+        this.handleFailure(err instanceof Error ? err.message : 'Setup send error');
+      }
+    };
+
+    socket.onmessage = async (event) => {
+      if (this.ws !== socket) return;
+      const text = await decodeWsData(event.data);
+      if (!text) return;
+      const parsed = parseServerMessage(text);
+      switch (parsed.kind) {
+        case 'setupComplete':
+          this.isSetupComplete = true;
+          this.retryAttempt = 0;
+          this.onStateChange?.({ kind: 'connected' });
+          for (const buffered of this.audioBuffer.drainAll()) {
+            try {
+              socket.send(buildRealtimeAudioJSON(buffered));
+            } catch {
+              break;
+            }
+          }
+          break;
+        case 'serverContent':
+          if (parsed.inputText) this.onInputTranscript?.(parsed.inputText);
+          if (parsed.outputText) this.onOutputTranslation?.(parsed.outputText);
+          if (parsed.turnComplete) this.onTurnComplete?.();
+          break;
+        case 'goAway':
+          this.isSetupComplete = false;
+          this.onStateChange?.({ kind: 'reconnecting' });
+          this.scheduleReconnect(200);
+          break;
+        case 'error':
+          this.handleFailure(parsed.message);
+          break;
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.ws !== socket) return;
+      this.handleFailure('Translate WebSocket connection error');
+    };
+
+    socket.onclose = (ev) => {
+      if (this.ws !== socket) return;
+      this.isSetupComplete = false;
+      this.isConnecting = false;
+      this.ws = null;
+      if (this.shouldReconnect) {
+        this.handleFailure(ev.reason || `WebSocket closed (${ev.code})`);
+      }
+    };
+  }
+
+  private handleFailure(reason: string): void {
+    this.closeSocket();
+    if (!this.shouldReconnect) return;
+    if (this.retryAttempt >= this.maxRetries) {
+      this.shouldReconnect = false;
+      this.onStateChange?.({ kind: 'error', message: reason });
+      return;
+    }
+    this.retryAttempt += 1;
+    const delayMs = Math.min(8000, Math.round(500 * Math.pow(1.6, this.retryAttempt - 1)));
+    this.onStateChange?.({ kind: 'reconnecting' });
+    this.scheduleReconnect(delayMs);
+  }
+
+  private scheduleReconnect(delayMs: number): void {
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.shouldReconnect) {
+        this.openSocket();
+      }
+    }, delayMs);
+  }
+}
+
+type SummaryPendingRequest =
+  | { kind: 'interval'; timeRangeLabel: string; previousContextLines: string[]; windowLines: string[] }
+  | { kind: 'stage'; stageIndex: number; timeRangeLabel: string; intervalNotesText: string[] };
+
+export class LiveSummaryClient {
+  onStateChange?: (state: ConnectionState) => void;
+  onSummaryDelta?: (partial: string) => void;
+  onSummaryComplete?: (finalText: string) => void;
+  onSummaryError?: (message: string) => void;
+  onStageSummaryComplete?: (finalText: string) => void;
+  onStageSummaryError?: (message: string) => void;
+
+  private ws: WebSocket | null = null;
+  private isSetupComplete = false;
+  private isActiveSession = false;
+  private useAudioFallback = false;
+  private retryAttempt = 0;
+  private readonly maxRetries = 3;
+  private completedTurnsInSession = 0;
+  private readonly maxTurnsPerSession = 8;
+
+  private apiKey = '';
+  private model = 'models/gemini-4-live';
+  private targetLanguageCode = 'vi';
+  private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
+  private glossary = '';
+
+  private pendingRequest: SummaryPendingRequest | null = null;
+  private activeRequestIsStage = false;
+  private currentBuffer = '';
+  private timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  connect(params: {
+    apiKey: string;
+    model: string;
+    targetLanguageCode?: string;
+    translationDomainID?: string;
+    glossary: string;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.isActiveSession = true;
+    this.retryAttempt = 0;
+    this.openSocket();
+  }
+
+  disconnect(): void {
+    this.isActiveSession = false;
+    this.clearTimeoutTimer();
+    this.pendingRequest = null;
+    this.currentBuffer = '';
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'disconnected' });
+  }
+
+  resetTransport(): void {
+    this.clearTimeoutTimer();
+    this.retryAttempt = 0;
+    this.closeSocket();
+    if (!this.isActiveSession) {
+      this.onStateChange?.({ kind: 'disconnected' });
+    }
+  }
+
+  requestIntervalSummary(params: {
+    apiKey: string;
+    model: string;
+    targetLanguageCode?: string;
+    translationDomainID?: string;
+    timeRangeLabel: string;
+    previousContextLines: string[];
+    windowLines: string[];
+    glossary: string;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.isActiveSession = true;
+    this.activeRequestIsStage = false;
+    this.pendingRequest = {
+      kind: 'interval',
+      timeRangeLabel: params.timeRangeLabel,
+      previousContextLines: params.previousContextLines,
+      windowLines: params.windowLines,
+    };
+    this.dispatchOrConnect();
+  }
+
+  requestStageSummary(params: {
+    apiKey: string;
+    model: string;
+    targetLanguageCode?: string;
+    translationDomainID?: string;
+    stageIndex: number;
+    timeRangeLabel: string;
+    intervalNotesText: string[];
+    glossary: string;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.isActiveSession = true;
+    this.activeRequestIsStage = true;
+    this.pendingRequest = {
+      kind: 'stage',
+      stageIndex: params.stageIndex,
+      timeRangeLabel: params.timeRangeLabel,
+      intervalNotesText: params.intervalNotesText,
+    };
+    this.dispatchOrConnect();
+  }
+
+  private dispatchOrConnect(): void {
+    if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
+      this.closeSocket();
+    }
+    if (this.ws && this.isSetupComplete && this.ws.readyState === WebSocket.OPEN) {
+      this.sendPendingRequest(this.ws);
+    } else {
+      this.openSocket();
+    }
+  }
+
+  private clearTimeoutTimer(): void {
+    if (this.timeoutId !== null) {
+      clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
+  }
+
+  private closeSocket(): void {
+    this.isSetupComplete = false;
+    this.completedTurnsInSession = 0;
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close(1000);
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  }
+
+  private openSocket(): void {
+    if (!this.isActiveSession || !this.apiKey) return;
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'connecting' });
+    const socket = new WebSocket(geminiWebSocketURL(this.apiKey));
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
+      try {
+        socket.send(
+          buildSummarySetupJSON({
+            model: this.model,
+            targetLanguageCode: this.targetLanguageCode,
+            translationDomainID: this.translationDomainID,
+            glossary: this.glossary,
+            useAudioModality: this.useAudioFallback,
+          })
+        );
+      } catch (err) {
+        this.handleError(err instanceof Error ? err.message : 'Summary setup failed');
+      }
+    };
+
+    socket.onmessage = async (event) => {
+      if (this.ws !== socket) return;
+      const raw = await decodeWsData(event.data);
+      if (!raw) return;
+      const parsed = parseServerMessage(raw);
+      switch (parsed.kind) {
+        case 'setupComplete':
+          this.isSetupComplete = true;
+          this.retryAttempt = 0;
+          this.onStateChange?.({ kind: 'connected' });
+          if (this.pendingRequest) {
+            this.sendPendingRequest(socket);
+          }
+          break;
+        case 'serverContent': {
+          const piece = parsed.modelText ?? parsed.outputText;
+          if (piece) {
+            this.currentBuffer += piece;
+            if (!this.activeRequestIsStage) {
+              this.onSummaryDelta?.(this.currentBuffer.trim());
+            }
+          }
+          if (parsed.turnComplete) {
+            this.clearTimeoutTimer();
+            const finalText = this.currentBuffer.trim();
+            this.currentBuffer = '';
+            this.completedTurnsInSession += 1;
+            const wasStage = this.activeRequestIsStage;
+            this.pendingRequest = null;
+            this.activeRequestIsStage = false;
+            if (wasStage) {
+              this.onStageSummaryComplete?.(finalText);
+            } else {
+              this.onSummaryComplete?.(finalText);
+            }
+            if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
+              this.closeSocket();
+            }
+          }
+          break;
+        }
+        case 'goAway':
+          this.closeSocket();
+          if (this.pendingRequest && this.isActiveSession) {
+            this.openSocket();
+          }
+          break;
+        case 'error':
+          if (!this.useAudioFallback && parsed.message.toLowerCase().includes('modality')) {
+            this.useAudioFallback = true;
+            this.openSocket();
+          } else {
+            this.handleError(parsed.message);
+          }
+          break;
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.ws !== socket) return;
+      if (this.pendingRequest) {
+        this.handleError('Summary WebSocket connection error');
+      } else {
+        this.closeSocket();
+      }
+    };
+
+    socket.onclose = (ev) => {
+      if (this.ws !== socket) return;
+      const hadPending = this.pendingRequest !== null;
+      this.closeSocket();
+      if (hadPending && this.isActiveSession) {
+        this.handleError(ev.reason || `Summary WebSocket closed (${ev.code})`);
+      }
+    };
+  }
+
+  private sendPendingRequest(socket: WebSocket): void {
+    const req = this.pendingRequest;
+    if (!req) return;
+    this.currentBuffer = '';
+    const prompt =
+      req.kind === 'interval'
+        ? buildIntervalNotesPrompt({
+            previousContextLines: req.previousContextLines,
+            windowLines: req.windowLines,
+            timeRangeLabel: req.timeRangeLabel,
+            glossary: this.glossary,
+            targetLanguageCode: this.targetLanguageCode,
+            translationDomainID: this.translationDomainID,
+            plainSpokenStyle: this.useAudioFallback,
+          })
+        : buildStageCompressionPrompt({
+            stageIndex: req.stageIndex,
+            timeRangeLabel: req.timeRangeLabel,
+            intervalNotesText: req.intervalNotesText,
+            glossary: this.glossary,
+            targetLanguageCode: this.targetLanguageCode,
+            translationDomainID: this.translationDomainID,
+            plainSpokenStyle: this.useAudioFallback,
+          });
+
+    this.clearTimeoutTimer();
+    this.timeoutId = setTimeout(() => {
+      this.handleError('Summary request timed out');
+    }, 35_000);
+
+    try {
+      socket.send(buildClientTextTurnJSON(prompt));
+    } catch (err) {
+      this.handleError(err instanceof Error ? err.message : 'Send failed');
+    }
+  }
+
+  private handleError(message: string): void {
+    this.clearTimeoutTimer();
+    this.closeSocket();
+    if (this.isActiveSession && this.pendingRequest && this.retryAttempt < this.maxRetries) {
+      this.retryAttempt += 1;
+      setTimeout(() => {
+        if (this.isActiveSession && this.pendingRequest) {
+          this.openSocket();
+        }
+      }, 600);
+      return;
+    }
+    const wasStage = this.activeRequestIsStage;
+    this.pendingRequest = null;
+    this.activeRequestIsStage = false;
+    this.currentBuffer = '';
+    if (wasStage) {
+      this.onStageSummaryError?.(message);
+    } else {
+      this.onSummaryError?.(message);
+    }
+  }
+}
+
+export interface RefineTranslationRequest {
+  viEntryID: string;
+  sentence: string;
+  draftTranslation?: string;
+  recentOriginal: string[];
+  summaryBullets: string[];
+}
+
+export class LiveTranslationRefinerClient {
+  onStateChange?: (state: ConnectionState) => void;
+  onRefinedTranslation?: (viEntryID: string, refinedText: string) => void;
+
+  private ws: WebSocket | null = null;
+  private isSetupComplete = false;
+  private shouldStayConnected = false;
+  private useAudioFallback = false;
+  private retryAttempt = 0;
+  private readonly maxRetries = 4;
+  private readonly maxQueueDepth = 4;
+  private completedTurnsInSession = 0;
+  private readonly maxTurnsPerSession = 10;
+
+  private apiKey = '';
+  private model = 'models/gemini-4-live';
+  private targetLanguageCode = 'vi';
+  private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
+  private glossary = '';
+
+  private pendingQueue: RefineTranslationRequest[] = [];
+  private activeRequest: RefineTranslationRequest | null = null;
+  private currentBuffer = '';
+  private timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  connect(params: {
+    apiKey: string;
+    model: string;
+    targetLanguageCode?: string;
+    translationDomainID?: string;
+    glossary: string;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.shouldStayConnected = true;
+    this.retryAttempt = 0;
+    this.openSocket();
+  }
+
+  disconnect(): void {
+    this.shouldStayConnected = false;
+    this.clearTimeoutTimer();
+    this.pendingQueue = [];
+    this.activeRequest = null;
+    this.currentBuffer = '';
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'disconnected' });
+  }
+
+  resetTransport(): void {
+    this.clearTimeoutTimer();
+    this.retryAttempt = 0;
+    this.closeSocket();
+    if (!this.shouldStayConnected) {
+      this.onStateChange?.({ kind: 'disconnected' });
+    }
+  }
+
+  reconnectNowIfNeeded(): void {
+    if (!this.shouldStayConnected || !this.apiKey) return;
+    if (this.ws && this.isSetupComplete && this.ws.readyState === WebSocket.OPEN) return;
+    this.retryAttempt = 0;
+    this.openSocket();
+  }
+
+  enqueue(req: RefineTranslationRequest): void {
+    if (!this.shouldStayConnected) return;
+    this.pendingQueue.push(req);
+    if (this.pendingQueue.length > this.maxQueueDepth) {
+      this.pendingQueue.splice(0, this.pendingQueue.length - this.maxQueueDepth);
+    }
+    this.processNextIfIdle();
+  }
+
+  private clearTimeoutTimer(): void {
+    if (this.timeoutId !== null) {
+      clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
+  }
+
+  private closeSocket(): void {
+    this.isSetupComplete = false;
+    this.completedTurnsInSession = 0;
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close(1000);
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  }
+
+  private openSocket(): void {
+    if (!this.shouldStayConnected || !this.apiKey) return;
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'connecting' });
+    const socket = new WebSocket(geminiWebSocketURL(this.apiKey));
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
+      try {
+        socket.send(
+          buildRefineSetupJSON({
+            model: this.model,
+            targetLanguageCode: this.targetLanguageCode,
+            translationDomainID: this.translationDomainID,
+            glossary: this.glossary,
+            useAudioModality: this.useAudioFallback,
+          })
+        );
+      } catch {
+        this.closeSocket();
+      }
+    };
+
+    socket.onmessage = async (event) => {
+      if (this.ws !== socket) return;
+      const raw = await decodeWsData(event.data);
+      if (!raw) return;
+      const parsed = parseServerMessage(raw);
+      switch (parsed.kind) {
+        case 'setupComplete':
+          this.isSetupComplete = true;
+          this.retryAttempt = 0;
+          this.onStateChange?.({ kind: 'connected' });
+          this.processNextIfIdle();
+          break;
+        case 'serverContent': {
+          const piece = parsed.modelText ?? parsed.outputText;
+          if (piece) this.currentBuffer += piece;
+          if (parsed.turnComplete) {
+            this.clearTimeoutTimer();
+            const finished = this.activeRequest;
+            const refined = this.currentBuffer.trim();
+            this.activeRequest = null;
+            this.currentBuffer = '';
+            this.completedTurnsInSession += 1;
+            if (finished && refined) {
+              this.onRefinedTranslation?.(finished.viEntryID, refined);
+            }
+            if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
+              this.closeSocket();
+              if (this.pendingQueue.length > 0 && this.shouldStayConnected) {
+                this.openSocket();
+              }
+            } else {
+              this.processNextIfIdle();
+            }
+          }
+          break;
+        }
+        case 'goAway':
+          if (this.activeRequest) {
+            this.pendingQueue.unshift(this.activeRequest);
+            this.activeRequest = null;
+          }
+          this.closeSocket();
+          if (this.shouldStayConnected) this.openSocket();
+          break;
+        case 'error':
+          if (!this.useAudioFallback && parsed.message.toLowerCase().includes('modality')) {
+            this.useAudioFallback = true;
+            this.openSocket();
+          } else {
+            this.handleDrop();
+          }
+          break;
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.ws !== socket) return;
+      this.handleDrop();
+    };
+
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
+      this.handleDrop();
+    };
+  }
+
+  private handleDrop(): void {
+    this.clearTimeoutTimer();
+    if (this.activeRequest) {
+      this.pendingQueue.unshift(this.activeRequest);
+      this.activeRequest = null;
+    }
+    this.currentBuffer = '';
+    this.closeSocket();
+    if (!this.shouldStayConnected || this.pendingQueue.length === 0) return;
+    if (this.retryAttempt >= this.maxRetries) return;
+    this.retryAttempt += 1;
+    setTimeout(() => {
+      if (this.shouldStayConnected && this.pendingQueue.length > 0) {
+        this.openSocket();
+      }
+    }, 800);
+  }
+
+  private processNextIfIdle(): void {
+    if (this.activeRequest || this.pendingQueue.length === 0 || !this.shouldStayConnected) return;
+    if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
+      this.closeSocket();
+    }
+    if (!this.ws || !this.isSetupComplete || this.ws.readyState !== WebSocket.OPEN) {
+      this.openSocket();
+      return;
+    }
+    const next = this.pendingQueue.shift()!;
+    this.activeRequest = next;
+    this.currentBuffer = '';
+    const prompt = buildRefineTranslationPrompt({
+      sentenceToTranslate: next.sentence,
+      draftTranslation: next.draftTranslation,
+      recentOriginalContext: next.recentOriginal,
+      recentSummaryBullets: next.summaryBullets,
+      glossary: this.glossary,
+      targetLanguageCode: this.targetLanguageCode,
+      translationDomainID: this.translationDomainID,
+      plainSpokenStyle: this.useAudioFallback,
+    });
+
+    this.clearTimeoutTimer();
+    this.timeoutId = setTimeout(() => {
+      this.activeRequest = null;
+      this.currentBuffer = '';
+      this.processNextIfIdle();
+    }, 18_000);
+
+    try {
+      this.ws.send(buildClientTextTurnJSON(prompt));
+    } catch {
+      this.handleDrop();
+    }
+  }
+}
+
+export class LiveQuestionCoachClient {
+  onDelta?: (partial: string) => void;
+  onComplete?: (finalText: string) => void;
+  onError?: (message: string) => void;
+
+  private ws: WebSocket | null = null;
+  private isSetupComplete = false;
+  private useAudioFallback = false;
+  private completedTurnsInSession = 0;
+  private readonly maxTurnsPerSession = 4;
+
+  private apiKey = '';
+  private model = 'models/gemini-4-live';
+  private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
+  private glossary = '';
+
+  private pendingPrompt: string | null = null;
+  private currentBuffer = '';
+  private timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  disconnect(): void {
+    this.clearTimeoutTimer();
+    this.pendingPrompt = null;
+    this.currentBuffer = '';
+    this.closeSocket();
+  }
+
+  resetTransport(): void {
+    this.clearTimeoutTimer();
+    this.closeSocket();
+  }
+
+  generateQuestion(params: {
+    apiKey: string;
+    model: string;
+    userIdea: string;
+    translationDomainID?: string;
+    stageSummariesText: string[];
+    summaryNotesText: string[];
+    recentOriginalLines: string[];
+    glossary: string;
+  }): void {
+    this.apiKey = params.apiKey;
+    this.model = params.model;
+    this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    this.glossary = params.glossary;
+    this.pendingPrompt = buildSpokenQuestionPrompt({
+      userIdea: params.userIdea,
+      summaryNotesText: params.summaryNotesText,
+      recentOriginalLines: params.recentOriginalLines,
+      glossary: params.glossary,
+      translationDomainID: params.translationDomainID,
+      plainSpokenStyle: this.useAudioFallback,
+      stageSummariesText: params.stageSummariesText,
+    });
+    this.currentBuffer = '';
+
+    if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
+      this.closeSocket();
+    }
+    if (this.ws && this.isSetupComplete && this.ws.readyState === WebSocket.OPEN) {
+      this.sendPending(this.ws);
+    } else {
+      this.openSocket();
+    }
+  }
+
+  private clearTimeoutTimer(): void {
+    if (this.timeoutId !== null) {
+      clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
+  }
+
+  private closeSocket(): void {
+    this.isSetupComplete = false;
+    this.completedTurnsInSession = 0;
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
+        this.ws.onclose = null;
+        this.ws.close(1000);
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  }
+
+  private openSocket(): void {
+    this.closeSocket();
+    const socket = new WebSocket(geminiWebSocketURL(this.apiKey));
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
+      try {
+        socket.send(
+          buildQuestionCoachSetupJSON({
+            model: this.model,
+            translationDomainID: this.translationDomainID,
+            glossary: this.glossary,
+            useAudioModality: this.useAudioFallback,
+          })
+        );
+      } catch (err) {
+        this.fail(err instanceof Error ? err.message : 'Question coach setup error');
+      }
+    };
+
+    socket.onmessage = async (event) => {
+      if (this.ws !== socket) return;
+      const raw = await decodeWsData(event.data);
+      if (!raw) return;
+      const parsed = parseServerMessage(raw);
+      switch (parsed.kind) {
+        case 'setupComplete':
+          this.isSetupComplete = true;
+          this.sendPending(socket);
+          break;
+        case 'serverContent': {
+          const piece = parsed.modelText ?? parsed.outputText;
+          if (piece) {
+            this.currentBuffer += piece;
+            this.onDelta?.(this.currentBuffer.trim());
+          }
+          if (parsed.turnComplete) {
+            this.clearTimeoutTimer();
+            const finalText = this.currentBuffer.trim();
+            this.currentBuffer = '';
+            this.pendingPrompt = null;
+            this.completedTurnsInSession += 1;
+            this.onComplete?.(finalText);
+          }
+          break;
+        }
+        case 'error':
+          if (!this.useAudioFallback && parsed.message.toLowerCase().includes('modality')) {
+            this.useAudioFallback = true;
+            this.openSocket();
+          } else {
+            this.fail(parsed.message);
+          }
+          break;
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.ws !== socket) return;
+      if (this.pendingPrompt) this.fail('Question Coach WebSocket error');
+    };
+  }
+
+  private sendPending(socket: WebSocket): void {
+    if (!this.pendingPrompt) return;
+    this.clearTimeoutTimer();
+    this.timeoutId = setTimeout(() => {
+      this.fail('Question Coach request timed out');
+    }, 25_000);
+    try {
+      socket.send(buildClientTextTurnJSON(this.pendingPrompt));
+    } catch (err) {
+      this.fail(err instanceof Error ? err.message : 'Failed to send question');
+    }
+  }
+
+  private fail(message: string): void {
+    this.clearTimeoutTimer();
+    this.pendingPrompt = null;
+    this.currentBuffer = '';
+    this.closeSocket();
+    this.onError?.(message);
+  }
+}

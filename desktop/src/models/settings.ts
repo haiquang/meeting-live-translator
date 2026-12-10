@@ -1,0 +1,88 @@
+import { AppLanguageCode, parseAppLanguage } from './appLanguage';
+import { DEFAULT_TRANSLATION_DOMAIN_ID } from './domains';
+import {
+  DEFAULT_MINUTES_MODEL,
+  DEFAULT_SUMMARY_MODEL,
+  DEFAULT_TRANSLATE_MODEL,
+} from './modelCatalog';
+
+export interface AppSettings {
+  apiKey: string;
+  appLanguageCode: AppLanguageCode;
+  targetLanguageCode: string;
+  translationDomainID: string;
+  translateModel: string;
+  summaryModel: string;
+  minutesModel: string;
+  summaryIntervalSeconds: number;
+  glossaryContext: string;
+  enableSilenceGate: boolean;
+  captureMicrophone: boolean;
+  fullModeAlwaysOnTop: boolean;
+  hideFromScreenShare: boolean;
+  miniShowEnglish: boolean;
+  miniOpacity: number;
+  fullModeOpacity: number;
+  enableContextRefiner: boolean;
+  enableLiveTranslation: boolean;
+  enableAutoSave: boolean;
+  autoSaveDirectoryPath: string;
+}
+
+const STORAGE_KEY = 'mlt.desktop.settings.v1';
+
+export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
+  return {
+    apiKey: '',
+    appLanguageCode: 'vi',
+    targetLanguageCode: 'vi',
+    translationDomainID: DEFAULT_TRANSLATION_DOMAIN_ID,
+    translateModel: DEFAULT_TRANSLATE_MODEL,
+    summaryModel: DEFAULT_SUMMARY_MODEL,
+    minutesModel: DEFAULT_MINUTES_MODEL,
+    summaryIntervalSeconds: 30,
+    glossaryContext: '',
+    enableSilenceGate: true,
+    captureMicrophone: false,
+    fullModeAlwaysOnTop: false,
+    hideFromScreenShare: true,
+    miniShowEnglish: true,
+    miniOpacity: 0.92,
+    fullModeOpacity: 1.0,
+    enableContextRefiner: true,
+    enableLiveTranslation: true,
+    enableAutoSave: true,
+    autoSaveDirectoryPath: defaultSaveDir,
+  };
+}
+
+export function loadSettings(defaultSaveDir = ''): AppSettings {
+  const base = createDefaultSettings(defaultSaveDir);
+  try {
+    if (typeof localStorage === 'undefined') return base;
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...base,
+      ...parsed,
+      appLanguageCode: parsed.appLanguageCode ? parseAppLanguage(parsed.appLanguageCode) : base.appLanguageCode,
+      translationDomainID: parsed.translationDomainID?.trim() || base.translationDomainID,
+      translateModel: parsed.translateModel?.trim() || base.translateModel,
+      summaryModel: parsed.summaryModel?.trim() || base.summaryModel,
+      minutesModel: parsed.minutesModel?.trim() || base.minutesModel,
+      autoSaveDirectoryPath: parsed.autoSaveDirectoryPath?.trim() || defaultSaveDir,
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}

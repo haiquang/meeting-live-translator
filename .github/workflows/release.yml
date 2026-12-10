@@ -1,4 +1,4 @@
-name: Release macOS App
+name: Release Multi-Platform Apps
 
 on:
   push:
@@ -16,10 +16,9 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build, Test & Publish macOS Release
+  release-macos:
+    name: Build macOS App
     runs-on: macos-15
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,32 +40,210 @@ jobs:
             echo "Error: Could not resolve a v* release tag." >&2
             exit 1
           fi
-          APP_VERSION="${TAG#v}"
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
-          echo "Resolved RELEASE_TAG=${TAG}, APP_VERSION=${APP_VERSION}"
+          echo "APP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
-      - name: Run unit tests
+      - name: Run Swift unit tests
         run: swift test
 
       - name: Build & sign macOS app bundle
         run: |
-          APP_VERSION="${RELEASE_TAG#v}" ./scripts/build-app.sh --no-open
+          APP_VERSION="${APP_VERSION}" ./scripts/build-app.sh --no-open
           codesign --verify --deep --strict build/MeetingLiveTranslator.app
 
-      - name: Package release archive & SHA-256 checksums
+      - name: Package macOS release zip
         run: |
           mkdir -p dist
           ZIP_NAME="MeetingLiveTranslator-${RELEASE_TAG}-macos-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent build/MeetingLiveTranslator.app "dist/${ZIP_NAME}"
-          (cd dist && shasum -a 256 "${ZIP_NAME}" > SHA256SUMS.txt)
-          echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
           ls -lh dist/
 
-      - name: Publish GitHub Release
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  release-windows:
+    name: Build Windows Installer (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+
+      - name: Resolve release tag & version
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [[ -z "$TAG" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ -z "$TAG" ]]; then
+            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "Error: Could not resolve a v* release tag." >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Sync version & build Windows bundles
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const v = process.env.APP_VERSION;
+            for (const f of ['desktop/package.json', 'desktop/src-tauri/tauri.conf.json']) {
+              const obj = JSON.parse(fs.readFileSync(f, 'utf8'));
+              obj.version = v;
+              fs.writeFileSync(f, JSON.stringify(obj, null, 2) + '\n');
+            }
+            let cargo = fs.readFileSync('desktop/src-tauri/Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version = \".*\"/m, 'version = \"' + v + '\"');
+            fs.writeFileSync('desktop/src-tauri/Cargo.toml', cargo);
+          "
+          pnpm --dir desktop install --frozen-lockfile
+          pnpm --dir desktop test
+          pnpm --dir desktop tauri build --bundles nsis,msi
+          mkdir -p dist
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" \) -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  release-ubuntu:
+    name: Build Ubuntu Packages (deb & AppImage)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+
+      - name: Resolve release tag & version
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [[ -z "$TAG" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ -z "$TAG" ]]; then
+            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "Error: Could not resolve a v* release tag." >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pulseaudio-utils \
+            file
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Sync version & build Ubuntu packages
+        run: |
+          node -e "
+            const fs = require('fs');
+            const v = process.env.APP_VERSION;
+            for (const f of ['desktop/package.json', 'desktop/src-tauri/tauri.conf.json']) {
+              const obj = JSON.parse(fs.readFileSync(f, 'utf8'));
+              obj.version = v;
+              fs.writeFileSync(f, JSON.stringify(obj, null, 2) + '\n');
+            }
+            let cargo = fs.readFileSync('desktop/src-tauri/Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version = \".*\"/m, 'version = \"' + v + '\"');
+            fs.writeFileSync('desktop/src-tauri/Cargo.toml', cargo);
+          "
+          pnpm --dir desktop install --frozen-lockfile
+          pnpm --dir desktop test
+          pnpm --dir desktop tauri build --bundles deb,appimage
+          mkdir -p dist
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Upload Ubuntu artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-ubuntu
+          path: dist/*
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [release-macos, release-windows, release-ubuntu]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [[ -z "$TAG" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ -z "$TAG" ]]; then
+            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums & publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cd ..
+
           NOTES_FILE="docs/releases/${RELEASE_TAG}.md"
           NOTES_ARGS=(--generate-notes)
           if [[ -f "$NOTES_FILE" ]]; then
@@ -75,10 +252,10 @@ jobs:
           fi
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$ZIP_PATH" dist/SHA256SUMS.txt --clobber
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
             gh release edit "$RELEASE_TAG" --title "Meeting Live Translator ${RELEASE_TAG}" "${NOTES_ARGS[@]}"
           else
-            gh release create "$RELEASE_TAG" "$ZIP_PATH" dist/SHA256SUMS.txt \
+            gh release create "$RELEASE_TAG" release-assets/* \
               --title "Meeting Live Translator ${RELEASE_TAG}" \
               --latest \
               "${NOTES_ARGS[@]}"
