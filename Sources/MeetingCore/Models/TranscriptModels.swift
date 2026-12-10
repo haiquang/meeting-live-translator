@@ -13,15 +13,31 @@ public enum TargetLanguage: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var displayName: String {
+        displayName(in: .vietnamese)
+    }
+
+    public func displayName(in appLang: AppLanguage) -> String {
+        if appLang.isVietnamese {
+            switch self {
+            case .vietnamese: return "Tiếng Việt"
+            case .english: return "English"
+            case .japanese: return "日本語 (Tiếng Nhật)"
+            case .korean: return "한국어 (Tiếng Hàn)"
+            case .chineseSimplified: return "中文 (Trung giản thể)"
+            case .french: return "Français (Tiếng Pháp)"
+            case .german: return "Deutsch (Tiếng Đức)"
+            case .spanish: return "Español (Tây Ban Nha)"
+            }
+        }
         switch self {
         case .vietnamese: return "Tiếng Việt"
         case .english: return "English"
-        case .japanese: return "日本語 (Tiếng Nhật)"
-        case .korean: return "한국어 (Tiếng Hàn)"
-        case .chineseSimplified: return "中文 (Trung giản thể)"
-        case .french: return "Français (Tiếng Pháp)"
-        case .german: return "Deutsch (Tiếng Đức)"
-        case .spanish: return "Español (Tây Ban Nha)"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        case .chineseSimplified: return "中文 (简体)"
+        case .french: return "Français"
+        case .german: return "Deutsch"
+        case .spanish: return "Español"
         }
     }
 
@@ -312,9 +328,13 @@ public enum AudioSourceOption: Identifiable, Hashable, Sendable {
     }
 
     public var displayName: String {
+        displayName(in: .vietnamese)
+    }
+
+    public func displayName(in lang: AppLanguage) -> String {
         switch self {
         case .systemAll:
-            return "Toàn bộ hệ thống (All Apps)"
+            return lang.text("Toàn bộ hệ thống (All Apps)", "All System Audio (All Apps)")
         case let .application(_, name, _):
             return name
         }
@@ -329,17 +349,21 @@ public enum ConnectionState: Equatable, Sendable {
     case error(String)
 
     public var label: String {
+        label(in: .vietnamese)
+    }
+
+    public func label(in lang: AppLanguage) -> String {
         switch self {
         case .disconnected:
-            return "Chưa kết nối"
+            return lang.text("Chưa kết nối", "Disconnected")
         case .connecting:
-            return "Đang kết nối..."
+            return lang.text("Đang kết nối...", "Connecting...")
         case .connected:
-            return "Đang live"
+            return lang.text("Đang live", "Live")
         case .reconnecting:
-            return "Đang kết nối lại..."
+            return lang.text("Đang kết nối lại...", "Reconnecting...")
         case let .error(message):
-            return "Lỗi: \(message)"
+            return lang.format("Lỗi: {0}", "Error: {0}", message)
         }
     }
 
@@ -456,5 +480,147 @@ public enum MeetingExportFormatter {
         }
 
         return lines.joined(separator: "\n")
+    }
+}
+
+public struct MeetingMinutesMetadata: Equatable, Sendable {
+    public let title: String
+    public let startedAt: Date?
+    public let endedAt: Date
+    public let durationSeconds: Int
+    public let sourceName: String
+    public let targetLanguageCode: String
+    public let translationDomainID: String
+    public let attendeesHint: String
+
+    public init(
+        title: String = "",
+        startedAt: Date?,
+        endedAt: Date = Date(),
+        durationSeconds: Int,
+        sourceName: String,
+        targetLanguageCode: String = "vi",
+        translationDomainID: String = TranslationDomain.defaultID,
+        attendeesHint: String = ""
+    ) {
+        self.title = title
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.durationSeconds = durationSeconds
+        self.sourceName = sourceName
+        self.targetLanguageCode = targetLanguageCode
+        self.translationDomainID = translationDomainID
+        self.attendeesHint = attendeesHint
+    }
+}
+
+public enum MeetingMinutesFormatter {
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static let shortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    public static func buildMetadataSection(metadata: MeetingMinutesMetadata) -> String {
+        let isVI = metadata.targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .hasPrefix("vi")
+        let domain = TranslationDomain.resolve(id: metadata.translationDomainID)
+        let targetName = TargetLanguage.displayName(for: metadata.targetLanguageCode)
+
+        let cleanTitle = metadata.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAttendees = metadata.attendeesHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let startRef = metadata.startedAt ?? metadata.endedAt.addingTimeInterval(TimeInterval(-max(0, metadata.durationSeconds)))
+        let dateStr = dateFormatter.string(from: startRef)
+        let timeWindow = "\(shortTimeFormatter.string(from: startRef)) – \(shortTimeFormatter.string(from: metadata.endedAt))"
+        let durationStr = SummaryNote.formatSeconds(metadata.durationSeconds)
+        let cleanSource = metadata.sourceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (isVI ? "Họp trực tuyến" : "Online Meeting")
+            : metadata.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var lines: [String] = []
+        if isVI {
+            lines.append("# BIÊN BẢN CUỘC HỌP")
+            if !cleanTitle.isEmpty {
+                lines.append("**Chủ đề:** \(cleanTitle)")
+            }
+            lines.append("")
+            lines.append("## I. Thông tin chung")
+            lines.append("| Mục | Chi tiết |")
+            lines.append("| :--- | :--- |")
+            lines.append("| **Ngày họp** | \(dateStr) |")
+            lines.append("| **Thời gian** | \(timeWindow) (`\(durationStr)`) |")
+            lines.append("| **Hình thức / Nguồn** | Trực tuyến (\(escapeTableCell(cleanSource))) |")
+            lines.append("| **Ngôn ngữ biên bản** | \(targetName) |")
+            if !domain.isDefault {
+                lines.append("| **Chuyên ngành** | \(escapeTableCell(domain.displayName)) |")
+            }
+            lines.append("| **Thành phần tham dự** | \(cleanAttendees.isEmpty ? "_Cần bổ sung_" : escapeTableCell(cleanAttendees)) |")
+        } else {
+            lines.append("# MINUTES OF MEETING")
+            if !cleanTitle.isEmpty {
+                lines.append("**Subject:** \(cleanTitle)")
+            }
+            lines.append("")
+            lines.append("## I. Meeting Metadata")
+            lines.append("| Field | Details |")
+            lines.append("| :--- | :--- |")
+            lines.append("| **Date** | \(dateStr) |")
+            lines.append("| **Time** | \(timeWindow) (`\(durationStr)`) |")
+            lines.append("| **Source / Platform** | Online (\(escapeTableCell(cleanSource))) |")
+            lines.append("| **Language** | \(targetName) |")
+            if !domain.isDefault {
+                lines.append("| **Domain** | \(escapeTableCell(domain.englishName)) |")
+            }
+            lines.append("| **Attendees** | \(cleanAttendees.isEmpty ? "_TBD_" : escapeTableCell(cleanAttendees)) |")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    public static func assemble(metadata: MeetingMinutesMetadata, aiBody: String) -> String {
+        let header = buildMetadataSection(metadata: metadata)
+        let cleaned = cleanAIBody(aiBody)
+        if cleaned.isEmpty {
+            return header
+        }
+        return "\(header)\n\n\(cleaned)\n"
+    }
+
+    static func cleanAIBody(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+
+        if text.hasPrefix("```") {
+            var lines = text.components(separatedBy: .newlines)
+            if lines.first?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("```") == true {
+                lines.removeFirst()
+            }
+            if lines.last?.trimmingCharacters(in: .whitespacesAndNewlines) == "```" {
+                lines.removeLast()
+            }
+            text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // If the model echoed a top heading or Section I metadata table, slice cleanly from Section II onward
+        if let sec2Range = text.range(of: #"(?m)^##\s*(II\.|2\.)"#, options: .regularExpression) {
+            let prefix = text[..<sec2Range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            if prefix.hasPrefix("#") || prefix.contains("| :---") || prefix.localizedCaseInsensitiveContains("Thông tin chung") || prefix.localizedCaseInsensitiveContains("Meeting Metadata") {
+                text = String(text[sec2Range.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        return text
+    }
+
+    private static func escapeTableCell(_ text: String) -> String {
+        text.replacingOccurrences(of: "|", with: "\\|")
+            .replacingOccurrences(of: "\n", with: " ")
     }
 }

@@ -11,12 +11,19 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showOpacityPopover = false
     @State private var showDomainPopover = false
+    @State private var showMinutesSheet = false
     @State private var autoScrollEN = true
     @State private var autoScrollVI = true
     @State private var autoScrollSummary = true
     @State private var showStageSummaries = false
     @State private var questionDraft = ""
     @State private var copiedMessageID: UUID?
+    @State private var topRowRatio: CGFloat = 0.42
+    @State private var topSplitRatio: CGFloat = 0.36
+    @State private var bottomSplitRatio: CGFloat = 0.48
+    @State private var dragStartTopRowHeight: CGFloat?
+    @State private var dragStartTopLeftWidth: CGFloat?
+    @State private var dragStartBottomLeftWidth: CGFloat?
 
     private var bgAlpha: Double { settings.fullModeOpacity }
     private var isTransparent: Bool { bgAlpha < 0.99 }
@@ -25,6 +32,16 @@ struct ContentView: View {
     private var barSurface: Color { StudioTheme.toolbarSurface.opacity(min(1.0, bgAlpha + 0.14)) }
     private var headerSurface: Color { StudioTheme.toolbarSurface.opacity(min(1.0, bgAlpha + 0.12)) }
     private var buttonShadow: Color { isTransparent ? Color.black.opacity(0.35) : .clear }
+    private var lang: AppLanguage { settings.appLanguage }
+    private func t(_ vi: String, _ en: String) -> String { lang.text(vi, en) }
+    private func f(_ vi: String, _ en: String, _ args: String...) -> String {
+        var result = lang.text(vi, en)
+        for (idx, arg) in args.enumerated() {
+            result = result.replacingOccurrences(of: "{\(idx)}", with: arg)
+        }
+        return result
+    }
+    private let panelHeaderHeight: CGFloat = 38
 
     private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -35,56 +52,168 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             topControlBar
-            Rectangle().fill(StudioTheme.hairline).frame(height: 1)
+            Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
 
             if let errorBanner = viewModel.errorBanner {
                 errorStrip(message: errorBanner)
-                Rectangle().fill(StudioTheme.hairline).frame(height: 1)
+                Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
             }
 
-            VSplitView {
-                HSplitView {
-                    questionCoachPanel
-                        .frame(minWidth: 270, idealWidth: 340)
-
-                    summaryPanel
-                        .frame(minWidth: 480)
-                }
-                .frame(minHeight: 195, idealHeight: 245)
-
-                HSplitView {
-                    transcriptColumn(
-                        title: "Transcript gốc",
-                        tag: "AUTO",
-                        tagColor: StudioTheme.inkSecondary,
-                        surface: StudioTheme.canvasRecessed,
-                        isPrimaryTrack: false,
-                        entries: viewModel.enEntries,
-                        autoScroll: $autoScrollEN,
-                        emptyIcon: "waveform",
-                        emptyTitle: "Chưa có transcript gốc",
-                        emptySubtitle: "Nhấn \"Bắt đầu\" khi Google Meet, Zoom hoặc trình duyệt đang phát âm thanh."
-                    )
-                    .frame(minWidth: 320)
-
-                    transcriptColumn(
-                        title: "Dịch trực tiếp",
-                        tag: TargetLanguage.shortBadge(for: settings.targetLanguageCode),
-                        tagColor: StudioTheme.accentTealBright,
-                        surface: StudioTheme.canvasBase,
-                        isPrimaryTrack: true,
-                        entries: viewModel.viEntries,
-                        autoScroll: $autoScrollVI,
-                        emptyIcon: "character.bubble",
-                        emptyTitle: "Bản dịch \(TargetLanguage.displayName(for: settings.targetLanguageCode)) trực tiếp",
-                        emptySubtitle: "Các câu dịch sẽ hiển thị theo thời gian thực ngay tại đây, đồng bộ với cột bên trái."
-                    )
-                    .frame(minWidth: 340)
-                }
-                .frame(minHeight: 250)
+            if let readyNotice = viewModel.minutesReadyNotice {
+                minutesReadyBanner(message: readyNotice)
+                Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
             }
 
-            Rectangle().fill(borderStroke).frame(height: 1)
+            GeometryReader { geo in
+                let availableHeight = max(1, geo.size.height - 1)
+                let minTopH = min(195, availableHeight * 0.45)
+                let minBottomH = min(220, availableHeight * 0.55)
+                let topH = min(
+                    max(availableHeight * topRowRatio, minTopH),
+                    max(minTopH, availableHeight - minBottomH)
+                )
+                let bottomH = max(0, availableHeight - topH)
+
+                let availableWidth = max(1, geo.size.width - 1)
+                let minTopLeftW = min(270, availableWidth * 0.4)
+                let minTopRightW = min(440, availableWidth * 0.5)
+                let topLeftW = min(
+                    max(availableWidth * topSplitRatio, minTopLeftW),
+                    max(minTopLeftW, availableWidth - minTopRightW)
+                )
+                let topRightW = max(0, availableWidth - topLeftW)
+
+                let minBottomLeftW = min(300, availableWidth * 0.45)
+                let minBottomRightW = min(320, availableWidth * 0.45)
+                let bottomLeftW = min(
+                    max(availableWidth * bottomSplitRatio, minBottomLeftW),
+                    max(minBottomLeftW, availableWidth - minBottomRightW)
+                )
+                let bottomRightW = max(0, availableWidth - bottomLeftW)
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        questionCoachPanel
+                            .frame(width: topLeftW, height: topH)
+                            .clipped()
+
+                        PaneResizeDivider(
+                            axis: .vertical,
+                            onDragChanged: { deltaWidth in
+                                let startWidth = dragStartTopLeftWidth ?? topLeftW
+                                if dragStartTopLeftWidth == nil {
+                                    dragStartTopLeftWidth = topLeftW
+                                }
+                                let clamped = min(
+                                    max(startWidth + deltaWidth, minTopLeftW),
+                                    max(minTopLeftW, availableWidth - minTopRightW)
+                                )
+                                topSplitRatio = clamped / availableWidth
+                            },
+                            onDragEnded: {
+                                dragStartTopLeftWidth = nil
+                            },
+                            onDoubleClick: {
+                                topSplitRatio = 0.36
+                            }
+                        )
+
+                        summaryPanel
+                            .frame(width: topRightW, height: topH)
+                            .clipped()
+                    }
+                    .frame(width: geo.size.width, height: topH)
+
+                    PaneResizeDivider(
+                        axis: .horizontal,
+                        onDragChanged: { deltaHeight in
+                            let startHeight = dragStartTopRowHeight ?? topH
+                            if dragStartTopRowHeight == nil {
+                                dragStartTopRowHeight = topH
+                            }
+                            let clamped = min(
+                                max(startHeight + deltaHeight, minTopH),
+                                max(minTopH, availableHeight - minBottomH)
+                            )
+                            topRowRatio = clamped / availableHeight
+                        },
+                        onDragEnded: {
+                            dragStartTopRowHeight = nil
+                        },
+                        onDoubleClick: {
+                            topRowRatio = 0.42
+                        }
+                    )
+
+                    HStack(spacing: 0) {
+                        transcriptColumn(
+                            title: t("Transcript gốc", "Original Transcript"),
+                            tag: "AUTO",
+                            tagColor: StudioTheme.inkSecondary,
+                            surface: StudioTheme.canvasRecessed,
+                            isPrimaryTrack: false,
+                            entries: viewModel.enEntries,
+                            autoScroll: $autoScrollEN,
+                            emptyIcon: "waveform",
+                            emptyTitle: t("Chưa có transcript gốc", "No original transcript yet"),
+                            emptySubtitle: t(
+                                "Nhấn \"Bắt đầu\" khi Google Meet, Zoom hoặc trình duyệt đang phát âm thanh.",
+                                "Click \"Start\" while Google Meet, Zoom, or your browser is playing audio."
+                            )
+                        )
+                        .frame(width: bottomLeftW, height: bottomH)
+                        .clipped()
+
+                        PaneResizeDivider(
+                            axis: .vertical,
+                            onDragChanged: { deltaWidth in
+                                let startWidth = dragStartBottomLeftWidth ?? bottomLeftW
+                                if dragStartBottomLeftWidth == nil {
+                                    dragStartBottomLeftWidth = bottomLeftW
+                                }
+                                let clamped = min(
+                                    max(startWidth + deltaWidth, minBottomLeftW),
+                                    max(minBottomLeftW, availableWidth - minBottomRightW)
+                                )
+                                bottomSplitRatio = clamped / availableWidth
+                            },
+                            onDragEnded: {
+                                dragStartBottomLeftWidth = nil
+                            },
+                            onDoubleClick: {
+                                bottomSplitRatio = 0.48
+                            }
+                        )
+
+                        transcriptColumn(
+                            title: t("Dịch trực tiếp", "Live Translation"),
+                            tag: TargetLanguage.shortBadge(for: settings.targetLanguageCode),
+                            tagColor: StudioTheme.accentTealBright,
+                            surface: StudioTheme.canvasBase,
+                            isPrimaryTrack: true,
+                            entries: viewModel.viEntries,
+                            autoScroll: $autoScrollVI,
+                            emptyIcon: "character.bubble",
+                            emptyTitle: f(
+                                "Bản dịch {0} trực tiếp",
+                                "Live {0} Translation",
+                                TargetLanguage.from(code: settings.targetLanguageCode)?.displayName(in: lang)
+                                    ?? TargetLanguage.displayName(for: settings.targetLanguageCode)
+                            ),
+                            emptySubtitle: t(
+                                "Các câu dịch sẽ hiển thị theo thời gian thực ngay tại đây, đồng bộ với cột bên trái.",
+                                "Translated sentences appear here in real time, synced with the original column on the left."
+                            )
+                        )
+                        .frame(width: bottomRightW, height: bottomH)
+                        .clipped()
+                    }
+                    .frame(width: geo.size.width, height: bottomH)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
             statusFooter
         }
         .background(Color.clear)
@@ -92,6 +221,9 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings)
+        }
+        .sheet(isPresented: $showMinutesSheet) {
+            MeetingMinutesSheet(viewModel: viewModel, settings: settings)
         }
     }
 
@@ -103,7 +235,7 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Image(systemName: viewModel.isRunning ? "stop.fill" : "record.circle")
                         .font(.system(size: 12, weight: .semibold))
-                    Text(viewModel.isRunning ? "Dừng" : "Bắt đầu")
+                    Text(viewModel.isRunning ? t("Dừng", "Stop") : t("Bắt đầu", "Start"))
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                 }
@@ -118,7 +250,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help(viewModel.isRunning ? "Dừng phiên dịch hiện tại" : "Bắt đầu thu âm và dịch trực tiếp")
+            .help(viewModel.isRunning ? t("Dừng phiên dịch hiện tại", "Stop the active session") : t("Bắt đầu thu âm và dịch trực tiếp", "Start capturing & translating live audio"))
 
             HStack(spacing: 7) {
                 Text(formatElapsed(viewModel.elapsedSeconds))
@@ -130,16 +262,16 @@ struct ContentView: View {
 
                 AcousticLevelBars(level: viewModel.audioLevel, isRunning: viewModel.isRunning)
             }
-            .help("Thời lượng & mức âm thanh đầu vào")
+            .help(t("Thời lượng & mức âm thanh đầu vào", "Session elapsed time & audio input level"))
 
             Rectangle()
                 .fill(StudioTheme.hairline)
                 .frame(width: 1, height: 18)
 
             HStack(spacing: 6) {
-                Picker("Nguồn âm thanh", selection: $viewModel.selectedSource) {
+                Picker(t("Nguồn âm thanh", "Audio source"), selection: $viewModel.selectedSource) {
                     ForEach(viewModel.availableSources) { source in
-                        Text(source.displayName).tag(source)
+                        Text(source.displayName(in: lang)).tag(source)
                     }
                 }
                 .labelsHidden()
@@ -148,7 +280,7 @@ struct ContentView: View {
 
                 StudioIconButton(
                     systemName: "arrow.clockwise",
-                    tooltip: "Làm mới danh sách ứng dụng đang mở",
+                    tooltip: t("Làm mới danh sách ứng dụng đang mở", "Refresh open audio apps"),
                     isDisabled: viewModel.isRunning
                 ) {
                     Task { await viewModel.refreshSources() }
@@ -163,7 +295,10 @@ struct ContentView: View {
                     isOn: $settings.captureMicrophone,
                     activeIcon: "mic.fill",
                     inactiveIcon: "mic.slash.fill",
-                    tooltip: "Thu thêm giọng của bạn qua Microphone (tắt mặc định để giữ chất lượng tai nghe Bluetooth)",
+                    tooltip: t(
+                        "Thu thêm giọng của bạn qua Microphone (tắt mặc định để giữ chất lượng tai nghe Bluetooth)",
+                        "Also capture your own voice via Microphone (off by default to preserve Bluetooth audio quality)"
+                    ),
                     isDisabled: viewModel.isRunning,
                     inPill: true
                 )
@@ -172,7 +307,10 @@ struct ContentView: View {
                     isOn: $settings.fullModeAlwaysOnTop,
                     activeIcon: "pin.fill",
                     inactiveIcon: "pin",
-                    tooltip: "Ghim cửa sổ Full luôn nổi (tắt mặc định để Cmd+Tab bình thường)",
+                    tooltip: t(
+                        "Ghim cửa sổ Full luôn nổi (tắt mặc định để Cmd+Tab bình thường)",
+                        "Keep Full Mode window always on top (off by default for normal Cmd+Tab)"
+                    ),
                     inPill: true
                 )
 
@@ -180,7 +318,10 @@ struct ContentView: View {
                     isOn: $settings.hideFromScreenShare,
                     activeIcon: "eye.slash.fill",
                     inactiveIcon: "eye",
-                    tooltip: "Ẩn cửa sổ này khi chia sẻ màn hình Meet/Zoom (cũng ẩn khi chụp ảnh màn hình)",
+                    tooltip: t(
+                        "Ẩn cửa sổ này khi chia sẻ màn hình Meet/Zoom (cũng ẩn khi chụp ảnh màn hình)",
+                        "Hide this window when sharing your screen on Meet/Zoom (also hides from macOS screenshots)"
+                    ),
                     inPill: true
                 )
             }
@@ -220,7 +361,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Thu gọn thành thanh phụ đề nổi (⌘⇧M)")
+            .help(t("Thu gọn thành thanh phụ đề nổi (⌘⇧M)", "Switch to floating Mini Subtitle bar (⌘⇧M)"))
 
             HStack(spacing: 6) {
                 Button {
@@ -241,16 +382,16 @@ struct ContentView: View {
                         .shadow(color: buttonShadow, radius: 2, y: 1)
                 }
                 .buttonStyle(.plain)
-                .help("Chỉnh độ trong suốt cửa sổ")
+                .help(t("Chỉnh độ trong suốt cửa sổ", "Adjust window background opacity"))
                 .popover(isPresented: $showOpacityPopover, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Độ trong suốt nền app")
+                        Text(t("Độ trong suốt nền app", "Window Background Opacity"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(StudioTheme.inkPrimary)
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("Cửa sổ chính (Full Mode)")
+                                Text(t("Cửa sổ chính (Full Mode)", "Main Window (Full Mode)"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(StudioTheme.inkSecondary)
                                 Spacer()
@@ -280,7 +421,7 @@ struct ContentView: View {
 
                 StudioIconButton(
                     systemName: "square.and.arrow.up",
-                    tooltip: "Xuất biên bản cuộc họp ra file Markdown (.md)",
+                    tooltip: t("Xuất biên bản cuộc họp ra file Markdown (.md)", "Export session transcript & notes as Markdown (.md)"),
                     isDisabled: viewModel.enEntries.isEmpty && viewModel.viEntries.isEmpty && viewModel.summaryNotes.isEmpty
                 ) {
                     saveMarkdownFile()
@@ -288,14 +429,14 @@ struct ContentView: View {
 
                 StudioIconButton(
                     systemName: "trash",
-                    tooltip: "Xóa nội dung phiên hiện tại"
+                    tooltip: t("Xóa nội dung phiên hiện tại", "Clear current session")
                 ) {
                     viewModel.clearSession()
                 }
 
                 StudioIconButton(
                     systemName: "gearshape",
-                    tooltip: "Cài đặt API Key, Glossary & Hiển thị"
+                    tooltip: t("Cài đặt API Key, Ngôn ngữ, Glossary & Hiển thị", "Open Settings (API Key, Language, Glossary & Appearance)")
                 ) {
                     showSettings = true
                 }
@@ -322,8 +463,8 @@ struct ContentView: View {
 
             Spacer()
 
-            if message.localizedCaseInsensitiveContains("Screen") || message.localizedCaseInsensitiveContains("quyền") {
-                Button("Mở Privacy Settings") {
+            if message.localizedCaseInsensitiveContains("Screen") || message.localizedCaseInsensitiveContains("quyền") || message.localizedCaseInsensitiveContains("permission") {
+                Button(t("Mở Privacy Settings", "Open Privacy Settings")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                         NSWorkspace.shared.open(url)
                     }
@@ -341,11 +482,48 @@ struct ContentView: View {
                     .foregroundStyle(StudioTheme.inkSecondary)
             }
             .buttonStyle(.plain)
-            .help("Đóng thông báo")
+            .help(t("Đóng thông báo", "Dismiss"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(StudioTheme.accentCoral.opacity(0.14))
+    }
+
+    private func minutesReadyBanner(message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(StudioTheme.accentEmerald)
+
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(StudioTheme.inkPrimary)
+                .lineLimit(1)
+
+            Spacer()
+
+            Button(t("Xem biên bản", "View Minutes")) {
+                viewModel.minutesReadyNotice = nil
+                showMinutesSheet = true
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(StudioTheme.accentTeal)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+
+            Button {
+                viewModel.minutesReadyNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(StudioTheme.inkSecondary)
+            }
+            .buttonStyle(.plain)
+            .help(t("Đóng thông báo", "Dismiss"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(StudioTheme.accentEmerald.opacity(0.13))
     }
 
     // MARK: - Cardless Dual-Track Transcript Column
@@ -375,14 +553,14 @@ struct ContentView: View {
                     let activeDomain = TranslationDomain.resolve(id: settings.translationDomainID)
 
                     Menu {
-                        ForEach(TargetLanguage.allCases) { lang in
+                        ForEach(TargetLanguage.allCases) { targetLang in
                             Button {
-                                settings.targetLanguageCode = lang.rawValue
+                                settings.targetLanguageCode = targetLang.rawValue
                             } label: {
-                                if settings.targetLanguageCode.caseInsensitiveCompare(lang.rawValue) == .orderedSame {
-                                    Label(lang.displayName, systemImage: "checkmark")
+                                if settings.targetLanguageCode.caseInsensitiveCompare(targetLang.rawValue) == .orderedSame {
+                                    Label(targetLang.displayName(in: lang), systemImage: "checkmark")
                                 } else {
-                                    Text(lang.displayName)
+                                    Text(targetLang.displayName(in: lang))
                                 }
                             }
                         }
@@ -405,7 +583,7 @@ struct ContentView: View {
                     )
                     .shadow(color: buttonShadow, radius: 2, y: 1)
                     .fixedSize()
-                    .help("Chọn ngôn ngữ dịch đích (mặc định: Tiếng Việt)")
+                    .help(t("Chọn ngôn ngữ dịch đích (mặc định: Tiếng Việt)", "Select target translation language (default: Vietnamese)"))
 
                     Button {
                         showDomainPopover.toggle()
@@ -413,7 +591,7 @@ struct ContentView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "briefcase")
                                 .font(.system(size: 9.5, weight: .semibold))
-                            Text("\(activeDomain.shortLabel) ▾")
+                            Text("\(activeDomain.localizedShortLabel(in: lang)) ▾")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .lineLimit(1)
                         }
@@ -437,9 +615,13 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                     .fixedSize()
                     .disabled(!settings.enableLiveTranslation)
-                    .help("Chuyên ngành dịch: \(activeDomain.displayName) (nhấn để tìm & đổi chuyên ngành)")
+                    .help(f(
+                        "Chuyên ngành dịch: {0} (nhấn để tìm & đổi chuyên ngành)",
+                        "Translation domain: {0} (click to search & switch)",
+                        activeDomain.localizedDisplayName(in: lang)
+                    ))
                     .popover(isPresented: $showDomainPopover, arrowEdge: .bottom) {
-                        DomainPickerPopover(selectedDomainID: $settings.translationDomainID) {
+                        DomainPickerPopover(selectedDomainID: $settings.translationDomainID, appLanguage: lang) {
                             showDomainPopover = false
                         }
                     }
@@ -451,7 +633,7 @@ struct ContentView: View {
                             Circle()
                                 .fill(settings.enableLiveTranslation ? StudioTheme.accentEmerald : StudioTheme.inkMuted.opacity(0.6))
                                 .frame(width: 6, height: 6)
-                            Text(settings.enableLiveTranslation ? "Bật" : "Tắt")
+                            Text(settings.enableLiveTranslation ? t("Bật", "On") : t("Tắt", "Off"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .lineLimit(1)
                         }
@@ -470,7 +652,10 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .help("Bật/tắt dịch trực tiếp. Khi tắt, chỉ ghi Transcript gốc và Summary từ Transcript gốc.")
+                    .help(t(
+                        "Bật/tắt dịch trực tiếp. Khi tắt, chỉ ghi Transcript gốc và Summary từ Transcript gốc.",
+                        "Toggle live translation. When off, only original transcript and original-based summaries run."
+                    ))
                 } else {
                     Text(tag)
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
@@ -492,7 +677,7 @@ struct ContentView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.down.to.line.compact")
                             .font(.system(size: 11, weight: .medium))
-                        Text("Tự cuộn")
+                        Text(t("Tự cuộn", "Auto-scroll"))
                             .font(.system(size: 11, weight: .medium))
                             .lineLimit(1)
                     }
@@ -510,10 +695,10 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize(horizontal: true, vertical: false)
-                .help("Tự động cuộn xuống câu mới nhất")
+                .help(t("Tự động cuộn xuống câu mới nhất", "Automatically scroll to latest line"))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .frame(height: panelHeaderHeight)
             .background(headerSurface)
 
             Rectangle().fill(borderStroke).frame(height: 1)
@@ -523,7 +708,10 @@ struct ContentView: View {
                     Image(systemName: "pause.circle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.accentAmber)
-                    Text("Dịch trực tiếp đang tắt — các câu mới chỉ ghi ở Transcript gốc & dùng cho Summary.")
+                    Text(t(
+                        "Dịch trực tiếp đang tắt — các câu mới chỉ ghi ở Transcript gốc & dùng cho Summary.",
+                        "Live translation is off — new speech is only recorded on the left & summarized directly."
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.inkSecondary)
                         .lineLimit(1)
@@ -543,18 +731,18 @@ struct ContentView: View {
                         .font(.system(size: 24, weight: .light))
                         .foregroundStyle(StudioTheme.inkMuted.opacity(0.7))
 
-                    Text((isPrimaryTrack && !settings.enableLiveTranslation) ? "Dịch trực tiếp đang tắt" : emptyTitle)
+                    Text((isPrimaryTrack && !settings.enableLiveTranslation) ? t("Dịch trực tiếp đang tắt", "Live translation is off") : emptyTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(StudioTheme.inkSecondary)
 
-                    Text((isPrimaryTrack && !settings.enableLiveTranslation) ? "App đang chỉ ghi Transcript gốc và tóm tắt (Summary) trực tiếp từ Transcript gốc." : emptySubtitle)
+                    Text((isPrimaryTrack && !settings.enableLiveTranslation) ? t("App đang chỉ ghi Transcript gốc và tóm tắt (Summary) trực tiếp từ Transcript gốc.", "Recording original transcript only and summarizing directly from original speech.") : emptySubtitle)
                         .font(.system(size: 12))
                         .foregroundStyle(StudioTheme.inkMuted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 280)
 
                     if isPrimaryTrack && !settings.enableLiveTranslation {
-                        Button("Bật dịch trực tiếp") {
+                        Button(t("Bật dịch trực tiếp", "Enable Live Translation")) {
                             settings.enableLiveTranslation = true
                         }
                         .buttonStyle(.borderedProminent)
@@ -562,7 +750,7 @@ struct ContentView: View {
                         .controlSize(.small)
                         .padding(.top, 4)
                     } else if isPrimaryTrack && settings.trimmedAPIKey.isEmpty {
-                        Button("Nhập Gemini API Key") {
+                        Button(t("Nhập Gemini API Key", "Enter Gemini API Key")) {
                             showSettings = true
                         }
                         .buttonStyle(.borderedProminent)
@@ -612,12 +800,12 @@ struct ContentView: View {
                         Image(systemName: "checkmark")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(StudioTheme.accentTealBright.opacity(0.85))
-                            .help("Đã chuẩn hóa theo ngữ cảnh cuộc họp")
+                            .help(t("Đã chuẩn hóa theo ngữ cảnh cuộc họp", "Refined with meeting context"))
                     } else if showDraftBadge {
-                        Text("Nháp")
+                        Text(t("Nháp", "Draft"))
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(StudioTheme.inkMuted.opacity(0.8))
-                            .help("Bản dịch nháp tức thời — đang chuẩn hóa...")
+                            .help(t("Bản dịch nháp tức thời — đang chuẩn hóa...", "Instant draft translation — refining..."))
                     }
                 }
                 .frame(width: 56, alignment: .leading)
@@ -656,12 +844,12 @@ struct ContentView: View {
 
     private var summaryPanel: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(StudioTheme.accentTealBright)
 
-                Text("Ghi chú ý chính")
+                Text(t("Ghi chú ý chính", "Key Notes"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(StudioTheme.inkPrimary)
                     .shadow(color: textShadow, radius: 1.5, y: 1)
@@ -714,7 +902,7 @@ struct ContentView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("Tự động cuộn xuống ghi chú mới nhất")
+                .help(t("Tự động cuộn xuống ghi chú mới nhất", "Automatically scroll to latest note"))
 
                 Button {
                     viewModel.triggerSummaryNow(manual: true)
@@ -722,7 +910,7 @@ struct ContentView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 11, weight: .medium))
-                        Text("Tóm tắt ngay")
+                        Text(t("Tóm tắt ngay", "Summarize"))
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
                     }
@@ -746,10 +934,58 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(viewModel.isUpdatingSummary || (viewModel.enEntries.isEmpty && viewModel.viEntries.isEmpty))
-                .help("Note nhanh các ý chính từ đoạn vừa nói tới hiện tại")
+                .help(t("Note nhanh các ý chính từ đoạn vừa nói tới hiện tại", "Summarize recent key points right now"))
+
+                Button {
+                    showMinutesSheet = true
+                } label: {
+                    let hasHighlight = (!viewModel.isRunning && viewModel.canGenerateMinutes) || !viewModel.meetingMinutesMarkdown.isEmpty
+                    HStack(spacing: 5) {
+                        if viewModel.isGeneratingMinutes {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.65)
+                        } else {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        Text(viewModel.isGeneratingMinutes ? t("Đang tạo...", "Generating...") : t("Biên bản", "Minutes"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        hasHighlight ? StudioTheme.accentTealBright : StudioTheme.inkPrimary
+                    )
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(
+                                hasHighlight
+                                    ? Color(hex: 0x113334, alpha: 0.95)
+                                    : StudioTheme.controlFillSolid
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(
+                                hasHighlight
+                                    ? StudioTheme.accentTealBright.opacity(0.45)
+                                    : StudioTheme.elevatedBorder,
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: buttonShadow, radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(t(
+                    "Tạo biên bản cuộc họp (MoM) từ phiên hiện tại hoặc chọn lại từ lịch sử đã lưu",
+                    "Generate Meeting Minutes (MoM) from current session or saved history"
+                ))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .frame(height: panelHeaderHeight)
             .background(headerSurface)
 
             Rectangle().fill(borderStroke).frame(height: 1)
@@ -761,7 +997,11 @@ struct ContentView: View {
 
             if viewModel.summaryNotes.isEmpty {
                 ScrollView {
-                    Text("Các ý chính theo từng khoảng ~\(Int(settings.summaryIntervalSeconds)) giây (±5–10s khi đang nói) sẽ được ghi nối tiếp tại đây...")
+                    Text(f(
+                        "Các ý chính theo từng khoảng ~{0} giây (±5–10s khi đang nói) sẽ được ghi nối tiếp tại đây...",
+                        "Key bullet points every ~{0}s (±5–10s while speaking) will appear sequentially here...",
+                        "\(Int(settings.summaryIntervalSeconds))"
+                    ))
                         .font(.system(size: 13))
                         .foregroundStyle(StudioTheme.inkMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -807,7 +1047,7 @@ struct ContentView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(StudioTheme.accentTealBright)
 
-                    Text("Tổng kết chặng (\(viewModel.stageSummaries.count))")
+                    Text(f("Tổng kết chặng ({0})", "Stage Roll-ups ({0})", "\(viewModel.stageSummaries.count)"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(StudioTheme.inkPrimary)
                         .shadow(color: textShadow, radius: 1.5, y: 1)
@@ -835,7 +1075,7 @@ struct ContentView: View {
 
                     Spacer()
 
-                    Text(showStageSummaries ? "Thu gọn" : "Xem bối cảnh cũ")
+                    Text(showStageSummaries ? t("Thu gọn", "Collapse") : t("Xem bối cảnh cũ", "Show earlier context"))
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.inkSecondary)
                         .shadow(color: textShadow, radius: 1.5, y: 1)
@@ -852,7 +1092,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(viewModel.stageSummaries) { stage in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Chặng \(stage.stageIndex) · \(stage.timeRangeLabel)")
+                                Text(f("Chặng {0} · {1}", "Stage {0} · {1}", "\(stage.stageIndex)", stage.timeRangeLabel))
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(StudioTheme.accentTealBright)
                                     .shadow(color: textShadow, radius: 1.5, y: 1)
@@ -919,7 +1159,7 @@ struct ContentView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     if note.bullets.isEmpty {
-                        Text(note.rawText.isEmpty ? "Đang trích xuất ý chính..." : note.rawText)
+                        Text(note.rawText.isEmpty ? t("Đang trích xuất ý chính...", "Extracting key points...") : note.rawText)
                             .font(.system(size: 13))
                             .foregroundStyle(StudioTheme.inkSecondary)
                             .shadow(color: textShadow, radius: 1.5, y: 1)
@@ -970,13 +1210,13 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(StudioTheme.accentTealBright)
 
-                Text("Gợi ý câu hỏi")
+                Text(t("Gợi ý câu hỏi", "Question Coach"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(StudioTheme.inkPrimary)
                     .shadow(color: textShadow, radius: 1.5, y: 1)
                     .lineLimit(1)
 
-                Text("GỐC")
+                Text(t("GỐC", "ORIG"))
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(StudioTheme.inkSecondary)
                     .padding(.horizontal, 5)
@@ -998,11 +1238,11 @@ struct ContentView: View {
                             .foregroundStyle(StudioTheme.inkSecondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Xóa lịch sử gợi ý câu hỏi")
+                    .help(t("Xóa lịch sử gợi ý câu hỏi", "Clear question chat history"))
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .frame(height: panelHeaderHeight)
             .background(headerSurface)
 
             Rectangle().fill(borderStroke).frame(height: 1)
@@ -1013,7 +1253,10 @@ struct ContentView: View {
                     Image(systemName: "text.bubble")
                         .font(.system(size: 20, weight: .light))
                         .foregroundStyle(StudioTheme.inkMuted.opacity(0.65))
-                    Text("Gõ ý muốn hỏi (VD: \"thắc mắc về site và business partner\") để AI tạo câu hỏi văn nói bằng ngôn ngữ cuộc họp.")
+                    Text(t(
+                        "Gõ ý muốn hỏi (VD: \"thắc mắc về site và business partner\") để AI tạo câu hỏi văn nói bằng ngôn ngữ cuộc họp.",
+                        "Type what you want to ask (e.g., \"clarify site vs business partner\") and AI will draft natural spoken questions in the meeting's language."
+                    ))
                         .font(.system(size: 11.5))
                         .foregroundStyle(StudioTheme.inkMuted)
                         .multilineTextAlignment(.center)
@@ -1051,7 +1294,7 @@ struct ContentView: View {
             Rectangle().fill(borderStroke).frame(height: 1)
 
             HStack(spacing: 6) {
-                TextField("Nhập ý muốn hỏi...", text: $questionDraft)
+                TextField(t("Nhập ý muốn hỏi...", "Type question idea..."), text: $questionDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(StudioTheme.inkPrimary)
@@ -1097,7 +1340,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmitQuestion)
-                .help("Tạo câu hỏi văn nói dựa trên Summary")
+                .help(t("Tạo câu hỏi văn nói dựa trên Summary", "Draft spoken question from meeting summary"))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -1129,7 +1372,7 @@ struct ContentView: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    Text(msg.text.isEmpty ? "Đang tạo câu hỏi theo ngữ cảnh..." : msg.text)
+                    Text(msg.text.isEmpty ? t("Đang tạo câu hỏi theo ngữ cảnh...", "Drafting question from context...") : msg.text)
                         .font(.system(size: 12.5))
                         .foregroundStyle(msg.text.isEmpty ? StudioTheme.inkMuted : StudioTheme.inkPrimary)
                         .lineSpacing(3.5)
@@ -1161,7 +1404,7 @@ struct ContentView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("Copy câu hỏi")
+                        .help(t("Copy câu hỏi", "Copy question"))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -1205,27 +1448,27 @@ struct ContentView: View {
                 state: viewModel.translateState,
                 quotaHint: settings.enableLiveTranslation
                     ? "gemini-4-live-translate · Free Tier 20K TPM / Unlimited RPD"
-                    : "Đang tắt dịch trực tiếp · Chỉ ghi Transcript gốc (20K TPM)"
+                    : t("Đang tắt dịch trực tiếp · Chỉ ghi Transcript gốc (20K TPM)", "Live translation off · Original transcript only (20K TPM)")
             )
 
             statusDotLabel(
                 name: "Summary",
                 state: viewModel.summaryState,
-                quotaHint: "gemini-4-live (Note) · Free Tier 65K TPM / Unlimited RPD"
+                quotaHint: t("gemini-4-live (Note) · Free Tier 65K TPM / Unlimited RPD", "gemini-4-live (Notes) · Free Tier 65K TPM / Unlimited RPD")
             )
 
             if settings.enableLiveTranslation && settings.enableContextRefiner {
                 statusDotLabel(
                     name: "Refiner",
                     state: viewModel.refinerState,
-                    quotaHint: "gemini-4-live (Chuẩn hóa dịch) · Free Tier 65K TPM / Unlimited RPD"
+                    quotaHint: t("gemini-4-live (Chuẩn hóa dịch) · Free Tier 65K TPM / Unlimited RPD", "gemini-4-live (Translation Refiner) · Free Tier 65K TPM / Unlimited RPD")
                 )
             }
 
             Spacer()
 
             if settings.trimmedAPIKey.isEmpty {
-                Button("Thiếu API Key — Nhấn để cài đặt") {
+                Button(t("Thiếu API Key — Nhấn để cài đặt", "Missing API Key — Click to Configure")) {
                     showSettings = true
                 }
                 .buttonStyle(.plain)
@@ -1246,7 +1489,7 @@ struct ContentView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(StudioTheme.accentEmerald)
-                                Text("Đã lưu \(Self.timestampFormatter.string(from: savedAt))")
+                                Text(f("Đã lưu {0}", "Saved {0}", Self.timestampFormatter.string(from: savedAt)))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(StudioTheme.inkSecondary)
                                     .lineLimit(1)
@@ -1260,13 +1503,13 @@ struct ContentView: View {
                     Text(
                         (settings.enableAutoSave && viewModel.lastAutoSavedAt != nil)
                             ? "·  ⌘⇧M Mini PiP"
-                            : "Silence Gate: \(settings.enableSilenceGate ? "Bật" : "Tắt")  ·  ⌘⇧M Mini PiP"
+                            : "Silence Gate: \(settings.enableSilenceGate ? t("Bật", "On") : t("Tắt", "Off"))  ·  ⌘⇧M Mini PiP"
                     )
                     .font(.system(size: 11))
                     .foregroundStyle(StudioTheme.inkMuted)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                    .help("Silence Gate: \(settings.enableSilenceGate ? "Bật" : "Tắt")")
+                    .help("Silence Gate: \(settings.enableSilenceGate ? t("Bật", "On") : t("Tắt", "Off"))")
                 }
             }
         }
@@ -1280,7 +1523,7 @@ struct ContentView: View {
             Circle()
                 .fill(colorForState(state))
                 .frame(width: 6.5, height: 6.5)
-            Text("\(name): \(state.label)")
+            Text("\(name): \(state.label(in: lang))")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(StudioTheme.inkSecondary)
                 .lineLimit(1)
@@ -1334,5 +1577,70 @@ struct MarkdownTextView: View {
                 .textSelection(.enabled)
                 .lineSpacing(5)
         }
+    }
+}
+
+private struct PaneResizeDivider: View {
+    enum Axis {
+        case horizontal
+        case vertical
+    }
+
+    let axis: Axis
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+    let onDoubleClick: () -> Void
+
+    @State private var isHovered = false
+    @State private var isDragging = false
+
+    var body: some View {
+        Rectangle()
+            .fill((isHovered || isDragging) ? StudioTheme.accentTealBright.opacity(0.75) : StudioTheme.paneDivider)
+            .frame(
+                width: axis == .vertical ? 1 : nil,
+                height: axis == .horizontal ? 1 : nil
+            )
+            .overlay {
+                Color.clear
+                    .frame(
+                        width: axis == .vertical ? 7 : nil,
+                        height: axis == .horizontal ? 7 : nil
+                    )
+                    .frame(
+                        maxWidth: axis == .horizontal ? .infinity : nil,
+                        maxHeight: axis == .vertical ? .infinity : nil
+                    )
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering && !isHovered {
+                            (axis == .vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
+                        } else if !hovering && isHovered {
+                            NSCursor.pop()
+                        }
+                        isHovered = hovering
+                    }
+                    .onTapGesture(count: 2) {
+                        onDoubleClick()
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                isDragging = true
+                                onDragChanged(axis == .vertical ? value.translation.width : value.translation.height)
+                            }
+                            .onEnded { _ in
+                                isDragging = false
+                                onDragEnded()
+                            }
+                    )
+            }
+            .onDisappear {
+                if isHovered {
+                    NSCursor.pop()
+                    isHovered = false
+                }
+            }
+            .zIndex(5)
     }
 }

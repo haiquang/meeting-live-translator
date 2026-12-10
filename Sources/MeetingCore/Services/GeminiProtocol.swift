@@ -26,6 +26,15 @@ public enum GeminiProtocol {
         return components.url
     }
 
+    public static func generateContentURL(model: String) -> URL? {
+        let modelPath = normalizedModelName(model)
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "generativelanguage.googleapis.com"
+        components.path = "/v1beta/\(modelPath):generateContent"
+        return components.url
+    }
+
     public static func normalizedModelName(_ model: String) -> String {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("models/") {
@@ -501,6 +510,203 @@ public enum GeminiProtocol {
         return parts.joined(separator: "\n\n")
     }
 
+    public static func buildMeetingMinutesSystemInstruction(
+        targetLanguageCode: String = "vi",
+        translationDomainID: String = TranslationDomain.defaultID,
+        glossary: String
+    ) -> String {
+        let resolvedCode = targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "vi" : targetLanguageCode
+        let targetName = TargetLanguage.promptName(for: resolvedCode)
+        let domain = TranslationDomain.resolve(id: translationDomainID)
+
+        var instructionText: String
+        if resolvedCode.lowercased().hasPrefix("vi") {
+            instructionText = """
+            Bạn là thư ký điều hành cấp cao chuyên lập Biên bản cuộc họp (Minutes of Meeting) chuẩn mực doanh nghiệp bằng tiếng Việt.
+            Nhiệm vụ: từ các tóm tắt cuộc họp, tổng hợp theo chủ đề thành biên bản súc tích, khách quan, mạch lạc và có thể hành động ngay.
+            Nguyên tắc tuyệt đối: KHÔNG bịa tên người tham dự, deadline, con số hoặc quyết định không có trong dữ liệu nguồn; nếu thiếu người phụ trách hoặc hạn chót thì ghi rõ "Chưa xác định".
+            """
+        } else {
+            instructionText = """
+            You are a senior executive meeting secretary producing well-structured, objective, action-oriented Minutes of Meeting (MoM) in \(targetName).
+            Task: synthesize meeting summaries thematically into clear executive minutes.
+            Strict rule: NEVER invent attendee names, deadlines, numbers, or decisions not present in the source notes; write "TBD" when an owner or due date is unstated.
+            """
+        }
+        if !domain.isDefault {
+            instructionText += "\n\nDomain specialty: \(domain.englishName). Use accurate \(domain.englishName) terminology in \(targetName). \(domain.promptGuidance)"
+        }
+        let cleanGlossary = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanGlossary.isEmpty {
+            instructionText += "\n\nMeeting glossary & context:\n\(cleanGlossary)"
+        }
+        return instructionText
+    }
+
+    public static func buildMeetingMinutesSetupJSON(
+        model: String,
+        targetLanguageCode: String = "vi",
+        translationDomainID: String = TranslationDomain.defaultID,
+        glossary: String,
+        useAudioModality: Bool = false
+    ) throws -> String {
+        let instructionText = buildMeetingMinutesSystemInstruction(
+            targetLanguageCode: targetLanguageCode,
+            translationDomainID: translationDomainID,
+            glossary: glossary
+        )
+
+        var setup: [String: Any] = [
+            "model": normalizedModelName(model),
+            "generationConfig": [
+                "responseModalities": [useAudioModality ? "AUDIO" : "TEXT"]
+            ],
+            "systemInstruction": [
+                "parts": [
+                    ["text": instructionText]
+                ]
+            ]
+        ]
+
+        if useAudioModality {
+            setup["outputAudioTranscription"] = [:]
+        }
+
+        let payload: [String: Any] = ["setup": setup]
+        return try encodeJSONString(payload)
+    }
+
+    public static func buildMeetingMinutesPrompt(
+        stageSummariesText: [String],
+        recentSummaryNotesText: [String],
+        fallbackTranscriptLines: [String],
+        questionHistoryText: [String],
+        metadata: MeetingMinutesMetadata,
+        glossary: String,
+        plainSpokenStyle: Bool = false
+    ) -> String {
+        let resolvedCode = metadata.targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "vi" : metadata.targetLanguageCode
+        let targetName = TargetLanguage.promptName(for: resolvedCode)
+        let domain = TranslationDomain.resolve(id: metadata.translationDomainID)
+        let cleanTitle = metadata.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAttendees = metadata.attendeesHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanGlossary = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var parts: [String] = []
+        if resolvedCode.lowercased().hasPrefix("vi") {
+            if plainSpokenStyle {
+                parts.append("""
+                Dựa trên nội dung tóm tắt cuộc họp bên dưới, hãy viết phần nội dung Biên bản cuộc họp tiếng Việt theo 6 mục đánh số từ II đến VII (không viết lại phần I Thông tin chung và không dùng bảng Markdown):
+                II. Tóm tắt điều hành (2-4 câu tổng quan mục tiêu và kết quả chính)
+                III. Nội dung thảo luận chính (gom nhóm theo chủ đề, nêu bối cảnh, ý chính và vướng mắc)
+                IV. Các quyết định đã thống nhất
+                V. Kế hoạch hành động (nêu rõ Hạng mục, Người phụ trách, Thời hạn; ghi Chưa xác định nếu chưa nêu)
+                VI. Vấn đề tồn đọng & Câu hỏi mở
+                VII. Bước tiếp theo
+                """)
+            } else {
+                parts.append("""
+                Dựa trên nội dung tóm tắt cuộc họp bên dưới, hãy biên tập thành Biên bản cuộc họp chuẩn chuyên nghiệp bằng tiếng Việt. Bắt đầu ngay từ Mục II (KHÔNG lặp lại tiêu đề lớn hay Mục I Thông tin chung vì hệ thống đã tạo sẵn) và trình bày đúng cấu trúc Markdown sau:
+
+                ## II. Tóm tắt điều hành (Executive Summary)
+                (2–4 câu tổng quan mục tiêu cuộc họp, kết luận lớn nhất và trạng thái chung)
+
+                ## III. Nội dung thảo luận chính
+                (Gom nhóm theo từng chủ đề bằng tiêu đề phụ `### 3.1 ...`, KHÔNG chép lại máy móc từng mốc 30 giây; mỗi chủ đề nêu ngắn gọn: Bối cảnh, Các ý chính đã thảo luận, Rủi ro / Vướng mắc nếu có)
+
+                ## IV. Các quyết định đã thống nhất
+                (Liệt kê rõ các chốt/đồng thuận cuối cùng; dùng blockquote `> ` cho quyết định quan trọng; nếu chưa có quyết định chốt thì ghi `_Chưa có quyết định chính thức được chốt._`)
+
+                ## V. Kế hoạch hành động (Action Items)
+                (Trình bày dạng bảng Markdown: `| STT | Hạng mục công việc | Người phụ trách (PIC) | Thời hạn | Ghi chú |`. Ghi `Chưa xác định` nếu dữ liệu không nêu rõ PIC hoặc thời hạn)
+
+                ## VI. Vấn đề tồn đọng & Câu hỏi mở
+                (Các điểm cần kiểm tra thêm hoặc hoãn sang buổi sau)
+
+                ## VII. Bước tiếp theo
+                (2–4 gạch đầu dòng hành động tiếp theo)
+                """)
+            }
+        } else {
+            if plainSpokenStyle {
+                parts.append("""
+                Synthesize the meeting summaries below into structured Minutes of Meeting in \(targetName) starting at Section II through VII (do NOT repeat Section I metadata and avoid pipe tables):
+                II. Executive Summary (2-4 sentences)
+                III. Key Discussions (grouped by theme)
+                IV. Decisions Made
+                V. Action Items (Task, Owner/PIC, Due Date; write TBD if unstated)
+                VI. Open Issues & Parking Lot
+                VII. Next Steps
+                """)
+            } else {
+                parts.append("""
+                Synthesize the meeting summaries below into executive Minutes of Meeting (MoM) in \(targetName). Start directly at Section II (do NOT repeat the document title or Section I metadata table) using this exact Markdown structure:
+
+                ## II. Executive Summary
+                (2-4 concise sentences on meeting purpose, main outcome, and status)
+
+                ## III. Key Discussions
+                (Group thematically with `### 3.1 ...` subheadings rather than copying 30s timestamps; cover context, key points, and blockers/risks)
+
+                ## IV. Decisions Made
+                (List clear decisions using bullets or `> ` blockquotes; write `_No formal decisions finalized._` if none)
+
+                ## V. Action Items
+                (Markdown table: `| # | Task / Deliverable | Owner (PIC) | Due Date | Notes |`. Use `TBD` if owner or deadline was not stated)
+
+                ## VI. Open Questions & Parking Lot
+                (Unresolved items or deferred topics)
+
+                ## VII. Next Steps
+                (2-4 clear follow-up bullets)
+                """)
+            }
+        }
+
+        if !domain.isDefault {
+            parts.append("Domain specialty: \(domain.englishName). Use accurate \(domain.englishName) terminology in \(targetName). \(domain.promptGuidance)")
+        }
+        if !cleanTitle.isEmpty {
+            parts.append("Meeting subject/title: \(cleanTitle)")
+        }
+        if !cleanAttendees.isEmpty {
+            parts.append("Known attendees/participants: \(cleanAttendees)")
+        }
+        if !cleanGlossary.isEmpty {
+            parts.append("Glossary/Context:\n\(cleanGlossary)")
+        }
+
+        let cleanStages = stageSummariesText
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !cleanStages.isEmpty {
+            parts.append("Stage summaries (high-level chronological blocks):\n" + cleanStages.joined(separator: "\n"))
+        }
+
+        let cleanNotes = recentSummaryNotesText
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !cleanNotes.isEmpty {
+            parts.append("Detailed interval summary notes:\n" + cleanNotes.joined(separator: "\n"))
+        } else {
+            let cleanTranscript = fallbackTranscriptLines
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanTranscript.isEmpty {
+                parts.append("Meeting transcript (fallback source):\n" + cleanTranscript.joined(separator: "\n"))
+            }
+        }
+
+        let cleanQuestions = questionHistoryText
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !cleanQuestions.isEmpty {
+            parts.append("Topics raised by the user during the call:\n- " + cleanQuestions.joined(separator: "\n- "))
+        }
+
+        return parts.joined(separator: "\n\n")
+    }
+
     public static func parseServerMessage(_ data: Data) -> GeminiServerEvent {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unknown
@@ -551,6 +757,120 @@ public enum GeminiProtocol {
         }
 
         return .unknown
+    }
+
+    public static func buildMeetingMinutesGenerateContentBody(
+        model: String = "gemini-4-hydrogen",
+        targetLanguageCode: String = "vi",
+        translationDomainID: String = TranslationDomain.defaultID,
+        stageSummariesText: [String],
+        recentSummaryNotesText: [String],
+        fallbackTranscriptLines: [String],
+        questionHistoryText: [String],
+        metadata: MeetingMinutesMetadata,
+        glossary: String
+    ) throws -> Data {
+        let systemInstruction = buildMeetingMinutesSystemInstruction(
+            targetLanguageCode: targetLanguageCode,
+            translationDomainID: translationDomainID,
+            glossary: glossary
+        )
+        let prompt = buildMeetingMinutesPrompt(
+            stageSummariesText: stageSummariesText,
+            recentSummaryNotesText: recentSummaryNotesText,
+            fallbackTranscriptLines: fallbackTranscriptLines,
+            questionHistoryText: questionHistoryText,
+            metadata: metadata,
+            glossary: glossary,
+            plainSpokenStyle: false
+        )
+
+        let isGemmaModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .contains("gemma")
+
+        var payload: [String: Any]
+        if isGemmaModel {
+            let combinedText = "\(systemInstruction)\n\n---\n\n\(prompt)"
+            payload = [
+                "contents": [
+                    [
+                        "role": "user",
+                        "parts": [
+                            ["text": combinedText]
+                        ]
+                    ]
+                ],
+                "generationConfig": [
+                    "temperature": 0.25
+                ]
+            ]
+        } else {
+            payload = [
+                "systemInstruction": [
+                    "parts": [
+                        ["text": systemInstruction]
+                    ]
+                ],
+                "contents": [
+                    [
+                        "role": "user",
+                        "parts": [
+                            ["text": prompt]
+                        ]
+                    ]
+                ],
+                "generationConfig": [
+                    "temperature": 0.25
+                ]
+            ]
+        }
+        return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    }
+
+    public static func parseGenerateContentResponse(_ data: Data) throws -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            let rawPreview = String(data: data, encoding: .utf8)?.prefix(200) ?? ""
+            throw NSError(
+                domain: "GeminiProtocol",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "Phản hồi Gemini không hợp lệ: \(rawPreview)"]
+            )
+        }
+
+        if let errorObj = root["error"] as? [String: Any] {
+            let message = (errorObj["message"] as? String) ?? "Lỗi từ Gemini generateContent API"
+            let code = (errorObj["code"] as? Int) ?? -3
+            throw NSError(
+                domain: "GeminiProtocol",
+                code: code,
+                userInfo: [NSLocalizedDescriptionKey: message]
+            )
+        }
+
+        if let candidates = root["candidates"] as? [[String: Any]], let first = candidates.first {
+            if let content = first["content"] as? [String: Any],
+               let parts = content["parts"] as? [[String: Any]] {
+                let texts = parts.compactMap { $0["text"] as? String }.filter { !$0.isEmpty }
+                let joined = texts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                if !joined.isEmpty {
+                    return joined
+                }
+            }
+            if let finishReason = first["finishReason"] as? String, !finishReason.isEmpty {
+                throw NSError(
+                    domain: "GeminiProtocol",
+                    code: -4,
+                    userInfo: [NSLocalizedDescriptionKey: "Gemini không trả về nội dung (\(finishReason))."]
+                )
+            }
+        }
+
+        throw NSError(
+            domain: "GeminiProtocol",
+            code: -5,
+            userInfo: [NSLocalizedDescriptionKey: "Gemini không trả về nội dung biên bản."]
+        )
     }
 
     private static func encodeJSONString(_ object: [String: Any]) throws -> String {

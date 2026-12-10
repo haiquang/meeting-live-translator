@@ -60,8 +60,8 @@ struct MeetingLiveTranslatorApp: App {
         }
         .defaultSize(width: 1120, height: 740)
         .commands {
-            CommandMenu("Chế độ hiển thị") {
-                Button("Chuyển Full / Mini Subtitle") {
+            CommandMenu(settings.appLanguage.text("Chế độ hiển thị", "View Mode")) {
+                Button(settings.appLanguage.text("Chuyển Full / Mini Subtitle", "Toggle Full / Mini Subtitle")) {
                     isMiniMode.toggle()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
@@ -199,6 +199,23 @@ private enum SnapshotRunner {
             size: NSSize(width: 560, height: 175),
             to: "\(outputDir)/mini-560x175.png"
         )
+
+        // Render English, German (longest EU strings), Japanese & Chinese UI snapshots at 920x620
+        settings.fullModeOpacity = 1.0
+        for (langCode, fileName) in [
+            (AppLanguage.english.rawValue, "full-en-920x620.png"),
+            (AppLanguage.german.rawValue, "full-de-920x620.png"),
+            (AppLanguage.japanese.rawValue, "full-ja-920x620.png"),
+            (AppLanguage.chineseSimplified.rawValue, "full-zh-920x620.png")
+        ] {
+            settings.appLanguageCode = langCode
+            render(
+                view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false)),
+                size: NSSize(width: 920, height: 620),
+                to: "\(outputDir)/\(fileName)"
+            )
+        }
+        settings.appLanguageCode = AppLanguage.vietnamese.rawValue
 
         // Render transparent Full Mode (65% background) over a simulated bright meeting slide
         settings.fullModeOpacity = 0.65

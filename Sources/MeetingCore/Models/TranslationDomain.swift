@@ -10,12 +10,16 @@ public enum DomainCategory: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var displayName: String {
+        displayName(in: .vietnamese)
+    }
+
+    public func displayName(in lang: AppLanguage) -> String {
         switch self {
-        case .general: return "Mặc định"
-        case .technology: return "Công nghệ & Kỹ thuật"
-        case .business: return "Kinh doanh & Tài chính"
-        case .operations: return "Vận hành & Chuỗi cung ứng"
-        case .specialized: return "Chuyên môn & Dịch vụ"
+        case .general: return lang.text("Mặc định", "Default")
+        case .technology: return lang.text("Công nghệ & Kỹ thuật", "Technology & Engineering")
+        case .business: return lang.text("Kinh doanh & Tài chính", "Business & Finance")
+        case .operations: return lang.text("Vận hành & Chuỗi cung ứng", "Operations & Supply Chain")
+        case .specialized: return lang.text("Chuyên môn & Dịch vụ", "Specialized & Services")
         }
     }
 }
@@ -33,6 +37,58 @@ public struct TranslationDomain: Identifiable, Hashable, Sendable {
     public let searchKeywords: [String]
 
     public var isDefault: Bool { id == Self.defaultID }
+
+    public func localizedDisplayName(in lang: AppLanguage) -> String {
+        if lang.isVietnamese {
+            return displayName
+        }
+        if isDefault {
+            return lang.text("Bình thường (Mặc định)", "General (Default)")
+        }
+        return lang.text(displayName, englishName)
+    }
+
+    public func localizedShortLabel(in lang: AppLanguage) -> String {
+        if lang.isVietnamese {
+            return shortLabel
+        }
+        let enShort: String
+        switch id {
+        case "general": enShort = "General"
+        case "software_it": enShort = "IT / Dev"
+        case "ai_data": enShort = "AI & Data"
+        case "cloud_devops": enShort = "Cloud / DevOps"
+        case "cybersecurity": enShort = "Security"
+        case "erp_sap": enShort = "ERP / SAP"
+        case "product_ux": enShort = "Product / UX"
+        case "telecom_network": enShort = "Telecom"
+        case "finance_banking": enShort = "Finance"
+        case "investment_crypto": enShort = "VC / Web3"
+        case "insurance": enShort = "Insurance"
+        case "marketing_growth": enShort = "Marketing"
+        case "sales_b2b": enShort = "B2B Sales"
+        case "ecommerce_retail": enShort = "E-commerce"
+        case "logistics_supply_chain": enShort = "Logistics"
+        case "manufacturing_iot": enShort = "Manufacturing"
+        case "automotive_aviation": enShort = "Auto / Aero"
+        case "energy_esg": enShort = "Energy / ESG"
+        case "legal_compliance": enShort = "Legal"
+        case "medical_healthcare": enShort = "Healthcare"
+        case "construction_realestate": enShort = "Real Estate"
+        case "hr_recruiting": enShort = "HR / Talent"
+        case "education_academic": enShort = "Education"
+        case "gaming_media": enShort = "Gaming / Media"
+        case "hospitality_travel": enShort = "Hospitality"
+        case "agriculture_food": enShort = "Agriculture"
+        default:
+            let head = englishName
+                .components(separatedBy: CharacterSet(charactersIn: "&,"))
+                .first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? shortLabel
+            enShort = head.count <= 16 ? head : String(head.prefix(15)) + "…"
+        }
+        return lang.text(shortLabel, enShort)
+    }
 
     public init(
         id: String,

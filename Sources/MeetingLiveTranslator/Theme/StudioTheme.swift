@@ -13,6 +13,7 @@ enum StudioTheme {
     static let hairline = Color.white.opacity(0.08)
     static let elevatedBorder = Color.white.opacity(0.16)
     static let rowDivider = Color.white.opacity(0.05)
+    static let paneDivider = Color(hex: 0x262C38)
 
     // Ink hierarchy (WCAG AA+ against dark surfaces)
     static let inkPrimary = Color(hex: 0xF2F4F8)       // VI translation & summary body

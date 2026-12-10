@@ -9,6 +9,8 @@ struct MiniSubtitleView: View {
     private var bgAlpha: Double { settings.miniOpacity }
     private var isTransparent: Bool { bgAlpha < 0.99 }
     private var textShadow: Color { isTransparent ? Color.black.opacity(0.65) : .clear }
+    private var lang: AppLanguage { settings.appLanguage }
+    private func t(_ vi: String, _ en: String) -> String { lang.text(vi, en) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,7 +21,7 @@ struct MiniSubtitleView: View {
                    let latestEN = viewModel.enEntries.last?.text,
                    !latestEN.isEmpty {
                     HStack(alignment: .top, spacing: 7) {
-                        Text(settings.targetLanguageCode.lowercased().hasPrefix("en") ? "GỐC" : "EN")
+                        Text(settings.targetLanguageCode.lowercased().hasPrefix("en") ? t("GỐC", "ORIG") : "EN")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(StudioTheme.inkSecondary)
                             .padding(.horizontal, 5)
@@ -101,7 +103,7 @@ struct MiniSubtitleView: View {
                     .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
             }
             .buttonStyle(.plain)
-            .help(viewModel.isRunning ? "Dừng dịch" : "Bắt đầu dịch")
+            .help(viewModel.isRunning ? t("Dừng dịch", "Stop") : t("Bắt đầu dịch", "Start"))
 
             Spacer(minLength: 6)
 
@@ -126,13 +128,13 @@ struct MiniSubtitleView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Hiện/ẩn ô transcript tiếng Anh phía trên")
+            .help(t("Hiện/ẩn ô transcript gốc phía trên", "Show/hide original transcript row above"))
 
             StudioIconToggle(
                 isOn: $settings.hideFromScreenShare,
                 activeIcon: "eye.slash.fill",
                 inactiveIcon: "eye",
-                tooltip: "Ẩn khỏi chia sẻ màn hình (cũng ẩn khi chụp ảnh màn hình)"
+                tooltip: t("Ẩn khỏi chia sẻ màn hình (cũng ẩn khi chụp ảnh màn hình)", "Hide from screen share (also hides from macOS screenshots)")
             )
 
             Button {
@@ -160,7 +162,7 @@ struct MiniSubtitleView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Mở rộng về giao diện đầy đủ (⌘⇧M)")
+            .help(t("Mở rộng về giao diện đầy đủ (⌘⇧M)", "Expand to Full Mode (⌘⇧M)"))
         }
     }
 
@@ -170,7 +172,7 @@ struct MiniSubtitleView: View {
         let latestText = latestEntry?.text
         return HStack(alignment: .top, spacing: 7) {
             VStack(spacing: 3) {
-                Text(showingOriginalOnly ? "GỐC" : TargetLanguage.shortBadge(for: settings.targetLanguageCode))
+                Text(showingOriginalOnly ? t("GỐC", "ORIG") : TargetLanguage.shortBadge(for: settings.targetLanguageCode))
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(showingOriginalOnly ? StudioTheme.inkSecondary : StudioTheme.accentTealBright)
                     .padding(.horizontal, 5)
@@ -187,7 +189,7 @@ struct MiniSubtitleView: View {
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(StudioTheme.accentTealBright)
                     } else if settings.enableContextRefiner {
-                        Text("Nháp")
+                        Text(t("Nháp", "Draft"))
                             .font(.system(size: 8.5, weight: .medium))
                             .foregroundStyle(StudioTheme.inkMuted)
                     }
@@ -205,7 +207,7 @@ struct MiniSubtitleView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(viewModel.isRunning ? "Đang nghe cuộc họp..." : "Nhấn ▶ để bắt đầu.")
+                Text(viewModel.isRunning ? t("Đang nghe cuộc họp...", "Listening to meeting...") : t("Nhấn ▶ để bắt đầu.", "Press ▶ to start."))
                     .font(.system(size: 13.5))
                     .foregroundStyle(StudioTheme.inkMuted)
                     .shadow(color: textShadow, radius: 1.5, y: 1)

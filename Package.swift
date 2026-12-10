@@ -25,7 +25,10 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreAudio"),
-                .linkedFramework("AppKit")
+                .linkedFramework("AppKit"),
+                .linkedFramework("Network"),
+                .linkedFramework("PDFKit"),
+                .linkedFramework("UserNotifications")
             ]
         ),
         .executableTarget(

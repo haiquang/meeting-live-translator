@@ -68,6 +68,47 @@ public final class MeetingAutoSaveStore: @unchecked Sendable {
         }
     }
 
+    public func saveMinutesAsync(
+        markdown: String,
+        sessionStartedAt: Date,
+        directoryPath: String,
+        completion: (@Sendable (Result<URL, Error>) -> Void)? = nil
+    ) {
+        ioQueue.async {
+            do {
+                let trimmed = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                let expandedDir = trimmed.isEmpty
+                    ? Self.defaultDirectoryPath
+                    : (trimmed as NSString).expandingTildeInPath
+                let dirURL = URL(fileURLWithPath: expandedDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let timestamp = Self.fileNameFormatter.string(from: sessionStartedAt)
+                let fileURL = dirURL.appendingPathComponent("bien-ban-\(timestamp).md", isDirectory: false)
+                try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
+                completion?(.success(fileURL))
+            } catch {
+                completion?(.failure(error))
+            }
+        }
+    }
+
+    public func saveMinutesAsync(
+        markdown: String,
+        to fileURL: URL,
+        completion: (@Sendable (Result<URL, Error>) -> Void)? = nil
+    ) {
+        ioQueue.async {
+            do {
+                let dirURL = fileURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
+                completion?(.success(fileURL))
+            } catch {
+                completion?(.failure(error))
+            }
+        }
+    }
+
     private func resolveFileURL(directoryPath: String, sessionStartedAt: Date) -> URL {
         let trimmed = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let expandedDir = trimmed.isEmpty

@@ -34,7 +34,7 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
     private var shouldStayConnected = false
     private var useAudioFallback = false
     private var retryAttempt = 0
-    private let maxRetries = 3
+    private let maxRetries = 5
     private let maxQueueDepth = 4
     private var completedTurnsInSession = 0
     private let maxTurnsPerSession: Int
@@ -56,9 +56,54 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
     public init(maxTurnsPerSession: Int = 10) {
         self.maxTurnsPerSession = max(1, maxTurnsPerSession)
         super.init()
-        let config = URLSessionConfiguration.default
+        self.session = makeFreshSession()
+    }
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    private func makeFreshSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    private func rebuildSessionLocked() {
+        let oldTask = webSocketTask
+        webSocketTask = nil
+        isSetupComplete = false
+        completedTurnsInSession = 0
+        oldTask?.cancel(with: .normalClosure, reason: nil)
+        session?.invalidateAndCancel()
+        session = makeFreshSession()
+    }
+
+    public func resetTransport() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.timeoutWorkItem?.cancel()
+            self.timeoutWorkItem = nil
+            self.retryAttempt = 0
+            self.rebuildSessionLocked()
+            if !self.shouldStayConnected {
+                self.emitState(.disconnected)
+            }
+        }
+    }
+
+    public func reconnectNowIfNeeded() {
+        queue.async { [weak self] in
+            guard let self, self.shouldStayConnected else { return }
+            self.retryAttempt = 0
+            self.rebuildSessionLocked()
+            if !self.pendingQueue.isEmpty {
+                self.openConnectionIfNeeded()
+            } else {
+                self.emitState(.disconnected)
+            }
+        }
     }
 
     public func connect(
@@ -77,6 +122,7 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
             self.glossary = glossary
             self.shouldStayConnected = true
             self.retryAttempt = 0
+            self.rebuildSessionLocked()
             self.openConnectionIfNeeded()
         }
     }
@@ -358,8 +404,16 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
             return
         }
 
+        // If idle when socket dropped, stay armed and reopen lazily on next enqueue
+        if pendingQueue.isEmpty && activeRequest == nil {
+            rebuildSessionLocked()
+            emitState(.disconnected)
+            return
+        }
+
         if closedBeforeSetup && !useAudioFallback {
             useAudioFallback = true
+            rebuildSessionLocked()
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 guard let self, self.shouldStayConnected else { return }
@@ -370,14 +424,15 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
 
         if retryAttempt < maxRetries {
             retryAttempt += 1
-            let delay = Double(retryAttempt)
+            rebuildSessionLocked()
+            let delay = min(8.0, Double(retryAttempt) * 1.5)
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.shouldStayConnected else { return }
                 self.openConnectionIfNeeded()
             }
         } else {
-            shouldStayConnected = false
+            rebuildSessionLocked()
             emitState(.error(errorMessage))
         }
     }

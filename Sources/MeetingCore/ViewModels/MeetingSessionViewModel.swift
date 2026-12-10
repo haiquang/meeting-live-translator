@@ -1,5 +1,19 @@
 import Foundation
 import Combine
+import AppKit
+import Network
+
+private final class LifecycleMonitorBag: @unchecked Sendable {
+    var workspaceObservers: [NSObjectProtocol] = []
+    var pathMonitor: NWPathMonitor?
+
+    deinit {
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        pathMonitor?.cancel()
+    }
+}
 
 @MainActor
 public final class MeetingSessionViewModel: ObservableObject {
@@ -26,6 +40,18 @@ public final class MeetingSessionViewModel: ObservableObject {
     @Published public var currentAutoSaveFileURL: URL?
     @Published public var questionMessages: [QuestionChatMessage] = []
     @Published public var isGeneratingQuestion: Bool = false
+    @Published public var meetingMinutesMarkdown: String = ""
+    @Published public var isGeneratingMinutes: Bool = false
+    @Published public var minutesStatusMessage: String = ""
+    @Published public var lastMinutesModelUsed: String?
+    @Published public var meetingMinutesUpdatedAt: Date?
+    @Published public var meetingMinutesFileURL: URL?
+    @Published public var minutesError: String?
+    @Published public var minutesReadyNotice: String?
+    @Published public var savedSessions: [SavedMeetingSession] = []
+    @Published public var isLoadingSavedSessions: Bool = false
+    @Published public var selectedMinutesSourceID: String? = nil
+    @Published public var activeMinutesSourceLabel: String? = nil
     @Published public var errorBanner: String?
 
     public let settings: AppSettings
@@ -35,9 +61,14 @@ public final class MeetingSessionViewModel: ObservableObject {
     private let summaryClient = LiveSummaryClient()
     private let refinerClient = LiveTranslationRefinerClient()
     private let questionClient = LiveQuestionCoachClient()
+    private let minutesClient = GeminiMinutesClient()
+    private var minutesGenerationTask: Task<Void, Never>?
     private let autoSaveStore = MeetingAutoSaveStore()
 
     private var sessionStartedAt: Date?
+    private var sessionEndedAt: Date?
+    private var activeMinutesMetadata: MeetingMinutesMetadata?
+    private var externalImportedSessions: [SavedMeetingSession] = []
     private var elapsedTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
 
@@ -64,13 +95,22 @@ public final class MeetingSessionViewModel: ObservableObject {
     private let stageCompressionTriggerCount = 16
     private let stageCompressionBatchSize = 12
 
+    private let lifecycleMonitors = LifecycleMonitorBag()
+    private let pathMonitorQueue = DispatchQueue(label: "com.meetinglivetranslator.netmonitor")
+    private var audioLifecycleTask: Task<Void, Never>?
+    private var lastNetworkSatisfied: Bool = true
+    private var shouldResumeAfterWake: Bool = false
+    private var pendingWakeResumeTask: Task<Void, Never>?
+
     public init(settings: AppSettings = AppSettings()) {
         self.settings = settings
         setupCallbacks()
         observeSettings()
+        setupSystemLifecycleMonitors()
 
         Task {
             await refreshSources()
+            refreshSavedSessions()
         }
     }
 
@@ -88,6 +128,20 @@ public final class MeetingSessionViewModel: ObservableObject {
         audioCapture.onError = { [weak self] message in
             Task { @MainActor in
                 self?.errorBanner = message
+            }
+        }
+
+        audioCapture.onUnexpectedStop = { [weak self] reason in
+            Task { @MainActor in
+                guard let self, self.isRunning else { return }
+                self.shouldResumeAfterWake = true
+                self.pauseForSystemInterruption(
+                    notice: self.settings.appLanguage.format(
+                        "{0} App sẽ tự kết nối lại khi màn hình/máy hoạt động lại.",
+                        "{0} The app will automatically reconnect when your display or Mac wakes up.",
+                        reason
+                    )
+                )
             }
         }
 
@@ -277,7 +331,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                 }
                 self.isGeneratingQuestion = false
                 self.activeQuestionReplyID = nil
-                self.errorBanner = "Gợi ý câu hỏi: \(msg)"
+                self.errorBanner = self.settings.appLanguage.format("Gợi ý câu hỏi: {0}", "Question Coach: {0}", msg)
             }
         }
     }
@@ -403,6 +457,65 @@ public final class MeetingSessionViewModel: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        settings.$autoSaveDirectoryPath
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.refreshSavedSessions()
+            }
+            .store(in: &cancellables)
+
+        settings.$translateModel
+            .dropFirst()
+            .sink { [weak self] newModel in
+                guard let self, self.isRunning else { return }
+                let trimmed = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = self.settings.trimmedAPIKey
+                guard !trimmed.isEmpty, !key.isEmpty else { return }
+
+                self.translateClient.disconnect()
+                self.translateClient.connect(
+                    apiKey: key,
+                    model: trimmed,
+                    targetLanguageCode: self.settings.targetLanguageCode,
+                    translationDomainID: self.settings.translationDomainID,
+                    glossary: self.settings.glossaryContext,
+                    enableTranslationOutput: self.settings.enableLiveTranslation
+                )
+            }
+            .store(in: &cancellables)
+
+        settings.$summaryModel
+            .dropFirst()
+            .sink { [weak self] newModel in
+                guard let self, self.isRunning else { return }
+                let trimmed = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = self.settings.trimmedAPIKey
+                guard !trimmed.isEmpty, !key.isEmpty else { return }
+
+                self.summaryClient.disconnect()
+                self.summaryClient.connect(
+                    apiKey: key,
+                    model: trimmed,
+                    targetLanguageCode: self.settings.targetLanguageCode,
+                    translationDomainID: self.settings.translationDomainID,
+                    glossary: self.settings.glossaryContext
+                )
+
+                self.refinerClient.disconnect()
+                if self.settings.enableLiveTranslation && self.settings.enableContextRefiner {
+                    self.refinerClient.connect(
+                        apiKey: key,
+                        model: trimmed,
+                        targetLanguageCode: self.settings.targetLanguageCode,
+                        translationDomainID: self.settings.translationDomainID,
+                        glossary: self.settings.glossaryContext
+                    )
+                }
+
+                self.questionClient.disconnect()
+            }
+            .store(in: &cancellables)
     }
 
     public func refreshSources() async {
@@ -426,18 +539,30 @@ public final class MeetingSessionViewModel: ObservableObject {
         }
     }
 
-    public func start() {
+    public func start(isAutoResume: Bool = false) {
         let key = settings.trimmedAPIKey
         guard !key.isEmpty else {
-            errorBanner = "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi bắt đầu."
+            errorBanner = settings.appLanguage.text(
+                "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi bắt đầu.",
+                "Please enter your Gemini API Key in Settings before starting."
+            )
             return
         }
+
+        pendingWakeResumeTask?.cancel()
+        pendingWakeResumeTask = nil
+        shouldResumeAfterWake = false
+        resetInFlightOperationState()
+        resetAllClientTransports()
 
         errorBanner = nil
         isRunning = true
         sessionStartedAt = sessionStartedAt ?? Date()
-        elapsedSeconds = 0
-        lastSummaryWindowElapsed = 0
+        sessionEndedAt = nil
+        if !hasSessionContent {
+            elapsedSeconds = 0
+            lastSummaryWindowElapsed = 0
+        }
 
         translateClient.connect(
             apiKey: key,
@@ -468,24 +593,50 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         startTimers()
 
-        Task {
+        let previousTask = audioLifecycleTask
+        let captureSource = selectedSource
+        let captureMic = settings.captureMicrophone
+        let silenceGate = settings.enableSilenceGate
+
+        audioLifecycleTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            guard let self, self.isRunning else { return }
             do {
-                try await audioCapture.start(
-                    source: selectedSource,
-                    captureMicrophone: settings.captureMicrophone,
-                    enableSilenceGate: settings.enableSilenceGate
+                try await self.audioCapture.start(
+                    source: captureSource,
+                    captureMicrophone: captureMic,
+                    enableSilenceGate: silenceGate
                 )
             } catch {
-                self.errorBanner = "Không thể thu âm hệ thống: \(error.localizedDescription). Hãy cấp quyền Screen & System Audio Recording trong System Settings > Privacy & Security."
+                guard self.isRunning else { return }
+                if isAutoResume {
+                    self.errorBanner = self.settings.appLanguage.format(
+                        "Không thể tự thu âm lại sau sleep: {0}. Hãy bấm Bắt đầu lại.",
+                        "Unable to auto-resume audio after sleep: {0}. Please press Start again.",
+                        error.localizedDescription
+                    )
+                } else {
+                    self.errorBanner = self.settings.appLanguage.format(
+                        "Không thể thu âm hệ thống: {0}. Hãy cấp quyền Screen & System Audio Recording trong System Settings > Privacy & Security.",
+                        "Unable to capture system audio: {0}. Please grant Screen & System Audio Recording permission in System Settings > Privacy & Security.",
+                        error.localizedDescription
+                    )
+                }
                 self.stop()
             }
         }
     }
 
     public func stop() {
+        shouldResumeAfterWake = false
+        pendingWakeResumeTask?.cancel()
+        pendingWakeResumeTask = nil
+
         isRunning = false
+        sessionEndedAt = Date()
         stopTimers()
         finalizeActiveEntries()
+        resetInFlightOperationState()
         triggerAutoSaveIfNeeded(force: true)
 
         translateClient.disconnect()
@@ -493,12 +644,155 @@ public final class MeetingSessionViewModel: ObservableObject {
         refinerClient.disconnect()
         questionClient.disconnect()
 
-        Task {
-            await audioCapture.stop()
+        let previousTask = audioLifecycleTask
+        audioLifecycleTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            await self?.audioCapture.stop()
         }
     }
 
+    public func handleSystemWillSleep() {
+        pendingWakeResumeTask?.cancel()
+        pendingWakeResumeTask = nil
+        if isRunning {
+            shouldResumeAfterWake = true
+            pauseForSystemInterruption(notice: nil)
+        } else {
+            resetAllClientTransports()
+        }
+    }
+
+    public func handleSystemDidWake() {
+        resetAllClientTransports()
+        guard shouldResumeAfterWake, !isRunning else { return }
+
+        pendingWakeResumeTask?.cancel()
+        pendingWakeResumeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled, self.shouldResumeAfterWake, !self.isRunning else {
+                return
+            }
+            await self.refreshSources()
+            guard self.shouldResumeAfterWake, !self.isRunning else { return }
+            self.start(isAutoResume: true)
+        }
+    }
+
+    private func pauseForSystemInterruption(notice: String?) {
+        isRunning = false
+        stopTimers()
+        finalizeActiveEntries()
+        resetInFlightOperationState()
+        triggerAutoSaveIfNeeded(force: true)
+
+        translateClient.disconnect()
+        summaryClient.disconnect()
+        refinerClient.disconnect()
+        questionClient.disconnect()
+        resetAllClientTransports()
+
+        if let notice {
+            errorBanner = notice
+        }
+
+        let previousTask = audioLifecycleTask
+        audioLifecycleTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            await self?.audioCapture.stop()
+        }
+    }
+
+    private func recoverNetworkConnections() {
+        guard isRunning else { return }
+        translateClient.reconnectNowIfNeeded()
+        refinerClient.reconnectNowIfNeeded()
+        summaryClient.resetTransport()
+    }
+
+    private func resetAllClientTransports() {
+        translateClient.resetTransport()
+        summaryClient.resetTransport()
+        refinerClient.resetTransport()
+        questionClient.resetTransport()
+    }
+
+    private func resetInFlightOperationState() {
+        if let noteID = pendingNoteID,
+           let idx = summaryNotes.firstIndex(where: { $0.id == noteID }),
+           summaryNotes[idx].bullets.isEmpty {
+            summaryNotes.remove(at: idx)
+        }
+        pendingNoteID = nil
+        pendingSummaryTargetCount = nil
+        pendingSummaryTargetTail = nil
+        pendingWindowEndElapsed = nil
+        pendingStageRange = nil
+        isUpdatingSummary = false
+        isCompressingStage = false
+
+        if let replyID = activeQuestionReplyID,
+           let idx = questionMessages.firstIndex(where: { $0.id == replyID }),
+           questionMessages[idx].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            questionMessages.remove(at: idx)
+        }
+        activeQuestionReplyID = nil
+        isGeneratingQuestion = false
+    }
+
+    private func setupSystemLifecycleMonitors() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let sleepObserver = wsCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemWillSleep()
+            }
+        }
+        let wakeObserver = wsCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemDidWake()
+            }
+        }
+        let screenWakeObserver = wsCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemDidWake()
+            }
+        }
+        lifecycleMonitors.workspaceObservers = [sleepObserver, wakeObserver, screenWakeObserver]
+
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let isSatisfied = (path.status == .satisfied)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let becameSatisfied = isSatisfied && !self.lastNetworkSatisfied
+                self.lastNetworkSatisfied = isSatisfied
+                guard becameSatisfied else { return }
+                if self.isRunning {
+                    self.recoverNetworkConnections()
+                } else if self.shouldResumeAfterWake && self.pendingWakeResumeTask == nil {
+                    self.handleSystemDidWake()
+                }
+            }
+        }
+        lifecycleMonitors.pathMonitor = monitor
+        monitor.start(queue: pathMonitorQueue)
+    }
+
     public func clearSession() {
+        shouldResumeAfterWake = false
+        pendingWakeResumeTask?.cancel()
+        pendingWakeResumeTask = nil
         enEntries.removeAll()
         viEntries.removeAll()
         summaryNotes.removeAll()
@@ -519,6 +813,20 @@ public final class MeetingSessionViewModel: ObservableObject {
         activeENEntryID = nil
         activeQuestionReplyID = nil
         isGeneratingQuestion = false
+        meetingMinutesMarkdown = ""
+        isGeneratingMinutes = false
+        minutesStatusMessage = ""
+        lastMinutesModelUsed = nil
+        meetingMinutesUpdatedAt = nil
+        meetingMinutesFileURL = nil
+        minutesError = nil
+        minutesReadyNotice = nil
+        selectedMinutesSourceID = nil
+        activeMinutesSourceLabel = nil
+        minutesGenerationTask?.cancel()
+        minutesGenerationTask = nil
+        sessionEndedAt = nil
+        activeMinutesMetadata = nil
         refinedENEntryIDs.removeAll()
         lastSummarizedENCount = 0
         lastSummarizedTailText = ""
@@ -528,13 +836,14 @@ public final class MeetingSessionViewModel: ObservableObject {
         elapsedSeconds = 0
         sessionStartedAt = isRunning ? Date() : nil
         errorBanner = nil
+        minutesClient.cancel()
         autoSaveStore.resetSession()
     }
 
     public func triggerSummaryNow(manual: Bool = false) {
         let key = settings.trimmedAPIKey
         guard !key.isEmpty else {
-            errorBanner = "Thiếu Gemini API Key."
+            errorBanner = settings.appLanguage.text("Thiếu Gemini API Key.", "Missing Gemini API Key.")
             return
         }
         guard !isUpdatingSummary && !isCompressingStage else { return }
@@ -578,7 +887,10 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         let key = settings.trimmedAPIKey
         guard !key.isEmpty else {
-            errorBanner = "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi dùng Gợi ý câu hỏi."
+            errorBanner = settings.appLanguage.text(
+                "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi dùng Gợi ý câu hỏi.",
+                "Please enter your Gemini API Key in Settings before using Question Coach."
+            )
             return
         }
 
@@ -617,6 +929,446 @@ public final class MeetingSessionViewModel: ObservableObject {
         questionMessages.removeAll()
         activeQuestionReplyID = nil
         isGeneratingQuestion = false
+    }
+
+    public var canGenerateMinutes: Bool {
+        !summaryNotes.isEmpty || !stageSummaries.isEmpty || !enEntries.isEmpty
+    }
+
+    public var selectedSavedSession: SavedMeetingSession? {
+        guard let selectedMinutesSourceID else { return nil }
+        return savedSessions.first { $0.id == selectedMinutesSourceID }
+    }
+
+    public var canGenerateMinutesForCurrentSelection: Bool {
+        if selectedMinutesSourceID == nil {
+            return canGenerateMinutes
+        }
+        return selectedSavedSession != nil
+    }
+
+    public func refreshSavedSessions(autoSelectIfCurrentEmpty: Bool = false) {
+        let dir = settings.autoSaveDirectoryPath
+        let imported = externalImportedSessions
+        isLoadingSavedSessions = true
+
+        Task { @MainActor [weak self] in
+            let scanned = await Task.detached(priority: .utility) {
+                var combined = MeetingHistoryStore.listSessions(in: dir)
+                var seenIDs = Set(combined.map(\.id))
+                for ext in imported where !seenIDs.contains(ext.id) {
+                    if let refreshedExt = MeetingHistoryStore.inspectSession(at: ext.fileURL) {
+                        combined.append(refreshedExt)
+                        seenIDs.insert(refreshedExt.id)
+                    }
+                }
+                return combined.sorted { lhs, rhs in
+                    if lhs.startedAt != rhs.startedAt {
+                        return lhs.startedAt > rhs.startedAt
+                    }
+                    return lhs.modifiedAt > rhs.modifiedAt
+                }
+            }.value
+
+            guard let self else { return }
+            self.savedSessions = scanned
+            self.isLoadingSavedSessions = false
+
+            if let selectedID = self.selectedMinutesSourceID,
+               !scanned.contains(where: { $0.id == selectedID }) {
+                self.selectedMinutesSourceID = nil
+            }
+
+            if autoSelectIfCurrentEmpty && !self.canGenerateMinutes && self.selectedMinutesSourceID == nil,
+               let newest = scanned.first {
+                self.selectMinutesSource(id: newest.id)
+            }
+        }
+    }
+
+    public func selectMinutesSource(id: String?) {
+        selectedMinutesSourceID = id
+        minutesError = nil
+        guard !isGeneratingMinutes else { return }
+
+        guard let id else {
+            activeMinutesSourceLabel = canGenerateMinutes ? settings.appLanguage.text("Phiên hiện tại", "Current Session") : nil
+            if let fileURL = meetingMinutesFileURL {
+                let currentStem = currentAutoSaveFileURL?.lastPathComponent.replacingOccurrences(of: "meeting-", with: "bien-ban-")
+                if currentStem == nil || fileURL.lastPathComponent != currentStem {
+                    meetingMinutesMarkdown = ""
+                    meetingMinutesFileURL = nil
+                    meetingMinutesUpdatedAt = nil
+                    lastMinutesModelUsed = nil
+                }
+            }
+            return
+        }
+
+        guard let session = savedSessions.first(where: { $0.id == id }) else {
+            return
+        }
+        activeMinutesSourceLabel = settings.appLanguage.format(
+            "Lịch sử · {0}",
+            "History · {0}",
+            session.formattedDateLabel
+        )
+
+        if let existingURL = session.existingMinutesURL,
+           let content = try? String(contentsOf: existingURL, encoding: .utf8),
+           !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: existingURL.path)
+            meetingMinutesMarkdown = content
+            meetingMinutesFileURL = existingURL
+            meetingMinutesUpdatedAt = (attrs?[.modificationDate] as? Date) ?? session.modifiedAt
+            lastMinutesModelUsed = nil
+        } else {
+            meetingMinutesMarkdown = ""
+            meetingMinutesFileURL = nil
+            meetingMinutesUpdatedAt = nil
+            lastMinutesModelUsed = nil
+        }
+    }
+
+    public func importExternalHistorySession(url: URL) {
+        guard let session = MeetingHistoryStore.inspectSession(at: url) else {
+            minutesError = settings.appLanguage.format(
+                "Không thể đọc file lịch sử: {0}",
+                "Unable to read history file: {0}",
+                url.lastPathComponent
+            )
+            return
+        }
+        externalImportedSessions.removeAll { $0.id == session.id }
+        externalImportedSessions.insert(session, at: 0)
+        savedSessions.removeAll { $0.id == session.id }
+        savedSessions.insert(session, at: 0)
+        selectMinutesSource(id: session.id)
+    }
+
+    public func generateMeetingMinutes(customTitle: String = "", attendeesHint: String = "") {
+        guard !isGeneratingMinutes else { return }
+
+        let lang = settings.appLanguage
+        let key = settings.trimmedAPIKey
+        guard !key.isEmpty else {
+            minutesError = lang.text(
+                "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi tạo biên bản.",
+                "Please enter your Gemini API Key in Settings before generating minutes."
+            )
+            return
+        }
+
+        let targetSavedSession = selectedSavedSession
+        if targetSavedSession == nil && !canGenerateMinutes {
+            minutesError = lang.text(
+                "Chưa có dữ liệu tóm tắt hoặc transcript để tạo biên bản. Hãy chọn một phiên từ lịch sử.",
+                "No summary or transcript data available yet. Please select a session from history."
+            )
+            return
+        }
+
+        MinutesNotificationService.requestAuthorizationIfNeeded()
+
+        isGeneratingMinutes = true
+        minutesError = nil
+        minutesReadyNotice = nil
+        meetingMinutesFileURL = nil
+        lastMinutesModelUsed = nil
+
+        let cleanTitle = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAttendees = attendeesHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let autoSaveDir = settings.autoSaveDirectoryPath
+        let shouldAutoSave = settings.enableAutoSave
+        let targetLang = settings.targetLanguageCode
+        let configuredDomainID = settings.translationDomainID
+        let modelID = settings.minutesModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? GeminiMinutesClient.defaultPrimaryModel
+            : settings.minutesModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let glossary = settings.glossaryContext
+
+        if let savedSession = targetSavedSession {
+            activeMinutesSourceLabel = lang.format(
+                "Lịch sử · {0}",
+                "History · {0}",
+                savedSession.formattedDateLabel
+            )
+            minutesStatusMessage = lang.format(
+                "Đang đọc lịch sử {0}...",
+                "Reading history {0}...",
+                savedSession.fileName
+            )
+
+            minutesGenerationTask?.cancel()
+            minutesGenerationTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let parsed = try await Task.detached(priority: .userInitiated) {
+                        try MeetingHistoryStore.parseSession(at: savedSession.fileURL)
+                    }.value
+                    guard !Task.isCancelled else { return }
+
+                    guard parsed.hasUsableContent else {
+                        self.isGeneratingMinutes = false
+                        self.minutesStatusMessage = ""
+                        self.minutesError = self.settings.appLanguage.text(
+                            "File lịch sử không có nội dung tóm tắt hoặc transcript để tạo biên bản.",
+                            "History file contains no usable summary or transcript content."
+                        )
+                        return
+                    }
+
+                    let resolvedDomainID = TranslationDomain.resolve(id: configuredDomainID).isDefault
+                        ? parsed.translationDomainID
+                        : configuredDomainID
+
+                    let metadata = MeetingMinutesMetadata(
+                        title: cleanTitle,
+                        startedAt: parsed.startedAt,
+                        endedAt: parsed.endedAt,
+                        durationSeconds: parsed.durationSeconds,
+                        sourceName: "History (\(savedSession.fileName))",
+                        targetLanguageCode: targetLang,
+                        translationDomainID: resolvedDomainID,
+                        attendeesHint: cleanAttendees
+                    )
+                    self.activeMinutesMetadata = metadata
+
+                    let stageContext = Array(parsed.stageSummariesText.suffix(24))
+                    let summaryContext: [String] = stageContext.isEmpty
+                        ? Array(parsed.summaryNotesText.suffix(60))
+                        : Array(parsed.summaryNotesText.suffix(24))
+                    let fallbackTranscript: [String] = (stageContext.isEmpty && summaryContext.isEmpty)
+                        ? Array(parsed.fallbackTranscriptLines.suffix(60))
+                        : []
+                    let questionTopics = Array(parsed.questionTopics.suffix(8))
+
+                    self.minutesStatusMessage = self.settings.appLanguage.format(
+                        "Đang tạo biên bản từ lịch sử bằng {0}...",
+                        "Generating minutes from history with {0}...",
+                        GeminiMinutesClient.displayName(for: modelID)
+                    )
+
+                    let result = try await self.minutesClient.generateMinutes(
+                        apiKey: key,
+                        model: modelID,
+                        fallbackModels: GeminiMinutesClient.defaultFallbackModels,
+                        targetLanguageCode: targetLang,
+                        translationDomainID: resolvedDomainID,
+                        stageSummariesText: stageContext,
+                        recentSummaryNotesText: summaryContext,
+                        fallbackTranscriptLines: fallbackTranscript,
+                        questionHistoryText: questionTopics,
+                        metadata: metadata,
+                        glossary: glossary,
+                        onStatusUpdate: { [weak self] statusText in
+                            Task { @MainActor [weak self] in
+                                self?.minutesStatusMessage = statusText
+                            }
+                        }
+                    )
+                    guard !Task.isCancelled else { return }
+
+                    let assembled = MeetingMinutesFormatter.assemble(
+                        metadata: metadata,
+                        aiBody: result.text
+                    )
+                    let usedDisplayName = GeminiMinutesClient.displayName(for: result.usedModel)
+                    let currentUILang = self.settings.appLanguage
+                    self.meetingMinutesMarkdown = assembled
+                    self.lastMinutesModelUsed = result.usedModel
+                    self.minutesStatusMessage = ""
+                    self.isGeneratingMinutes = false
+                    self.meetingMinutesUpdatedAt = Date()
+                    self.minutesError = nil
+                    self.minutesReadyNotice = currentUILang.format(
+                        "Biên bản từ lịch sử ({0}) đã tạo xong bằng {1}.",
+                        "Minutes from history ({0}) ready via {1}.",
+                        savedSession.formattedDateLabel,
+                        usedDisplayName
+                    )
+
+                    let destinationURL = MeetingHistoryStore.pairedMinutesURL(
+                        for: savedSession.fileURL,
+                        fallbackStartedAt: parsed.startedAt,
+                        directoryPath: autoSaveDir
+                    )
+                    if !assembled.isEmpty {
+                        self.autoSaveStore.saveMinutesAsync(
+                            markdown: assembled,
+                            to: destinationURL
+                        ) { [weak self] saveResult in
+                            if case let .success(fileURL) = saveResult {
+                                Task { @MainActor [weak self] in
+                                    self?.meetingMinutesFileURL = fileURL
+                                    self?.refreshSavedSessions()
+                                }
+                            }
+                        }
+                    }
+
+                    let notifBody = cleanTitle.isEmpty
+                        ? currentUILang.format(
+                            "Đã tạo lại biên bản từ lịch sử {0} bằng {1}.",
+                            "Regenerated minutes from history {0} via {1}.",
+                            savedSession.formattedDateLabel,
+                            usedDisplayName
+                        )
+                        : currentUILang.format(
+                            "Biên bản \"{0}\" (từ lịch sử) đã tạo xong bằng {1}.",
+                            "Minutes \"{0}\" (from history) ready via {1}.",
+                            cleanTitle,
+                            usedDisplayName
+                        )
+                    MinutesNotificationService.notifyMinutesReady(
+                        title: currentUILang.text("Biên bản cuộc họp đã sẵn sàng", "Meeting Minutes Ready"),
+                        body: notifBody
+                    )
+                    NSSound(named: "Glass")?.play()
+                } catch is CancellationError {
+                    self.isGeneratingMinutes = false
+                    self.minutesStatusMessage = ""
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.isGeneratingMinutes = false
+                    self.minutesStatusMessage = ""
+                    self.minutesError = error.localizedDescription
+                }
+            }
+            return
+        }
+
+        let metadata = MeetingMinutesMetadata(
+            title: cleanTitle,
+            startedAt: sessionStartedAt,
+            endedAt: sessionEndedAt ?? Date(),
+            durationSeconds: elapsedSeconds,
+            sourceName: selectedSource.displayName,
+            targetLanguageCode: targetLang,
+            translationDomainID: configuredDomainID,
+            attendeesHint: cleanAttendees
+        )
+
+        let stageContext = stageSummaries.suffix(24).map { stage -> String in
+            let bullets = stage.bullets.isEmpty ? SummaryBulletParser.parseBullets(from: stage.rawText) : stage.bullets
+            return "[Chặng \(stage.stageIndex) · \(stage.timeRangeLabel)] " + bullets.joined(separator: "; ")
+        }
+
+        let sourceNotes: ArraySlice<SummaryNote>
+        if stageSummaries.isEmpty {
+            sourceNotes = summaryNotes.suffix(60)
+        } else {
+            sourceNotes = summaryNotes.dropFirst(min(compressedSummaryNoteCount, summaryNotes.count)).suffix(24)
+        }
+        let summaryContext = sourceNotes.map { note -> String in
+            let bullets = note.bullets.isEmpty ? SummaryBulletParser.parseBullets(from: note.rawText) : note.bullets
+            return "[\(note.timeRangeLabel)] " + bullets.joined(separator: "; ")
+        }
+
+        let fallbackTranscript: [String] = (stageContext.isEmpty && summaryContext.isEmpty)
+            ? enEntries.suffix(60).map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            : []
+
+        let questionTopics = questionMessages
+            .filter { $0.role == .user }
+            .suffix(8)
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        activeMinutesMetadata = metadata
+        activeMinutesSourceLabel = lang.text("Phiên hiện tại", "Current Session")
+
+        let captureStartedAt = sessionStartedAt ?? Date()
+        minutesStatusMessage = lang.format(
+            "Đang tạo biên bản bằng {0}...",
+            "Generating minutes with {0}...",
+            GeminiMinutesClient.displayName(for: modelID)
+        )
+
+        minutesGenerationTask?.cancel()
+        minutesGenerationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.minutesClient.generateMinutes(
+                    apiKey: key,
+                    model: modelID,
+                    fallbackModels: GeminiMinutesClient.defaultFallbackModels,
+                    targetLanguageCode: targetLang,
+                    translationDomainID: configuredDomainID,
+                    stageSummariesText: stageContext,
+                    recentSummaryNotesText: summaryContext,
+                    fallbackTranscriptLines: fallbackTranscript,
+                    questionHistoryText: questionTopics,
+                    metadata: metadata,
+                    glossary: glossary,
+                    onStatusUpdate: { [weak self] statusText in
+                        Task { @MainActor [weak self] in
+                            self?.minutesStatusMessage = statusText
+                        }
+                    }
+                )
+                guard !Task.isCancelled else { return }
+
+                let assembled = MeetingMinutesFormatter.assemble(
+                    metadata: metadata,
+                    aiBody: result.text
+                )
+                let usedDisplayName = GeminiMinutesClient.displayName(for: result.usedModel)
+                let currentUILang = self.settings.appLanguage
+                self.meetingMinutesMarkdown = assembled
+                self.lastMinutesModelUsed = result.usedModel
+                self.minutesStatusMessage = ""
+                self.isGeneratingMinutes = false
+                self.meetingMinutesUpdatedAt = Date()
+                self.minutesError = nil
+                self.minutesReadyNotice = currentUILang.format(
+                    "Biên bản cuộc họp đã tạo xong bằng {0}.",
+                    "Meeting minutes ready via {0}.",
+                    usedDisplayName
+                )
+
+                if shouldAutoSave && !assembled.isEmpty {
+                    self.autoSaveStore.saveMinutesAsync(
+                        markdown: assembled,
+                        sessionStartedAt: captureStartedAt,
+                        directoryPath: autoSaveDir
+                    ) { [weak self] saveResult in
+                        if case let .success(fileURL) = saveResult {
+                            Task { @MainActor [weak self] in
+                                self?.meetingMinutesFileURL = fileURL
+                                self?.refreshSavedSessions()
+                            }
+                        }
+                    }
+                }
+
+                let notifBody = cleanTitle.isEmpty
+                    ? currentUILang.format(
+                        "Đã tổng hợp xong bằng {0} (hỗ trợ xuất Word, PDF, Markdown).",
+                        "Synthesized via {0} (Word, PDF, Markdown export ready).",
+                        usedDisplayName
+                    )
+                    : currentUILang.format(
+                        "Biên bản \"{0}\" đã tạo xong bằng {1}.",
+                        "Minutes \"{0}\" ready via {1}.",
+                        cleanTitle,
+                        usedDisplayName
+                    )
+                MinutesNotificationService.notifyMinutesReady(
+                    title: currentUILang.text("Biên bản cuộc họp đã sẵn sàng", "Meeting Minutes Ready"),
+                    body: notifBody
+                )
+                NSSound(named: "Glass")?.play()
+            } catch is CancellationError {
+                self.isGeneratingMinutes = false
+                self.minutesStatusMessage = ""
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isGeneratingMinutes = false
+                self.minutesStatusMessage = ""
+                self.minutesError = error.localizedDescription
+            }
+        }
     }
 
     public func exportMarkdown() -> String {
@@ -667,6 +1419,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     self?.lastAutoSavedAt = Date()
                     self?.currentAutoSaveFileURL = fileURL
+                    self?.refreshSavedSessions()
                 }
             }
         }

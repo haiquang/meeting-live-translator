@@ -4,10 +4,12 @@ import Combine
 public final class AppSettings: ObservableObject {
     private enum Keys {
         static let apiKey = "mlt.apiKey"
+        static let appLanguageCode = "mlt.appLanguageCode"
         static let targetLanguageCode = "mlt.targetLanguageCode"
         static let translationDomainID = "mlt.translationDomainID"
         static let translateModel = "mlt.translateModel"
         static let summaryModel = "mlt.summaryModel"
+        static let minutesModel = "mlt.minutesModel"
         static let summaryIntervalSeconds = "mlt.summaryIntervalSeconds"
         static let glossaryContext = "mlt.glossaryContext"
         static let enableSilenceGate = "mlt.enableSilenceGate"
@@ -29,6 +31,10 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(apiKey, forKey: Keys.apiKey) }
     }
 
+    @Published public var appLanguageCode: String {
+        didSet { defaults.set(appLanguageCode, forKey: Keys.appLanguageCode) }
+    }
+
     @Published public var targetLanguageCode: String {
         didSet { defaults.set(targetLanguageCode, forKey: Keys.targetLanguageCode) }
     }
@@ -43,6 +49,10 @@ public final class AppSettings: ObservableObject {
 
     @Published public var summaryModel: String {
         didSet { defaults.set(summaryModel, forKey: Keys.summaryModel) }
+    }
+
+    @Published public var minutesModel: String {
+        didSet { defaults.set(minutesModel, forKey: Keys.minutesModel) }
     }
 
     @Published public var summaryIntervalSeconds: Double {
@@ -107,11 +117,16 @@ public final class AppSettings: ObservableObject {
             self.apiKey = storedKey
         }
 
+        let storedAppLanguage = defaults.string(forKey: Keys.appLanguageCode)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.appLanguageCode = storedAppLanguage.isEmpty ? AppLanguage.defaultCode : AppLanguage.from(code: storedAppLanguage).rawValue
+
         self.targetLanguageCode = defaults.string(forKey: Keys.targetLanguageCode) ?? "vi"
         let storedDomainID = defaults.string(forKey: Keys.translationDomainID)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.translationDomainID = storedDomainID.isEmpty ? TranslationDomain.defaultID : storedDomainID
         self.translateModel = defaults.string(forKey: Keys.translateModel) ?? "models/gemini-4-live-translate"
         self.summaryModel = defaults.string(forKey: Keys.summaryModel) ?? "models/gemini-4-live"
+        let storedMinutesModel = defaults.string(forKey: Keys.minutesModel)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.minutesModel = storedMinutesModel.isEmpty ? "gemini-4-hydrogen" : storedMinutesModel
 
         let savedInterval = defaults.double(forKey: Keys.summaryIntervalSeconds)
         self.summaryIntervalSeconds = savedInterval > 0 ? savedInterval : 30.0
@@ -174,5 +189,10 @@ public final class AppSettings: ObservableObject {
 
     public var trimmedAPIKey: String {
         apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var appLanguage: AppLanguage {
+        get { AppLanguage.from(code: appLanguageCode) }
+        set { appLanguageCode = newValue.rawValue }
     }
 }

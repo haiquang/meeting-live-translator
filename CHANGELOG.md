@@ -2,6 +2,24 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.2.0] - 2026-12-10
+
+Bản cập nhật lớn bổ sung tạo Biên bản cuộc họp (MoM) chuẩn A4, chọn lại lịch sử để tạo biên bản, 8 ngôn ngữ giao diện, chọn mô hình AI trong Cài đặt và tự khôi phục kết nối sau khi ngủ máy.
+
+### Tính năng mới
+
+- **Tạo biên bản cuộc họp chuẩn (MoM):** Tự động tổng hợp biên bản hoàn chỉnh từ tóm tắt hoặc lịch sử bằng Gemini 4 Hydrogen, có cơ chế thử lại và chuyển dự phòng sang Gemini 3.8 Flash hoặc Gemma 4 31B kèm thông báo khi xong.
+- **Xuất Word (`.docx`) và PDF (`.pdf`) chuẩn khổ A4:** Đánh số trang tự động ở chân trang, chia tỷ lệ cột bảng thông minh, giữ chữ và lề cân đối khi mở in hoặc chia sẻ.
+- **Chọn lịch sử cuộc họp để tạo lại biên bản:** Cho phép chọn trực tiếp các file cuộc họp đã lưu trong thư mục tự động lưu hoặc mở file `.md` từ máy để xem lại và tạo lại biên bản.
+- **8 ngôn ngữ giao diện ứng dụng:** Thêm Tiếng Việt, English, Tiếng Trung giản thể, Tiếng Nhật, Tiếng Hàn, Tiếng Pháp, Tiếng Tây Ban Nha, Tiếng Đức và theo ngôn ngữ macOS, chuyển đổi tức thì không cần khởi động lại.
+- **Chọn mô hình AI trong Cài đặt:** Hỗ trợ chọn nhanh từ danh sách model kèm tùy chọn ID tùy chỉnh và khôi phục mặc định.
+
+### Cải tiến & Sửa lỗi
+
+- **Khôi phục sau khi ngủ máy hoặc dừng rồi chạy lại:** Tự động nối lại luồng thu âm và kết nối AI khi mở lại màn hình hoặc khôi phục mạng.
+- **Bố cục 4 khung khít sát và thẳng hàng:** Đồng bộ chiều cao hai hàng tiêu đề và loại bỏ khoảng hở giữa 4 khung khi dùng chế độ nền trong suốt.
+- Chi tiết release notes xem tại [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md).
+
 ## [0.1.0] - 2026-12-10
 
 Phiên bản phát hành đầu tiên hỗ trợ ghi lời thoại, dịch trực tiếp, tóm tắt theo thời gian thực và gợi ý câu hỏi văn nói trên macOS.

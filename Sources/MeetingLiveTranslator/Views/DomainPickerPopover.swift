@@ -3,10 +3,15 @@ import MeetingCore
 
 struct DomainPickerPopover: View {
     @Binding var selectedDomainID: String
+    var appLanguage: AppLanguage = .vietnamese
     let onSelect: () -> Void
 
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
+
+    private func t(_ vi: String, _ en: String) -> String {
+        appLanguage.text(vi, en)
+    }
 
     private var filteredDomains: [TranslationDomain] {
         TranslationDomain.search(searchText)
@@ -20,14 +25,14 @@ struct DomainPickerPopover: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Chuyên ngành dịch")
+                    Text(t("Chuyên ngành dịch", "Translation Domain"))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(StudioTheme.inkPrimary)
 
                     Spacer()
 
                     if selectedDomainID != TranslationDomain.defaultID {
-                        Button("Mặc định") {
+                        Button(t("Mặc định", "Default")) {
                             selectedDomainID = TranslationDomain.defaultID
                             onSelect()
                         }
@@ -42,7 +47,7 @@ struct DomainPickerPopover: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(StudioTheme.inkMuted)
 
-                    TextField("Tìm chuyên ngành (IT, tài chính, ERP, y tế...)", text: $searchText)
+                    TextField(t("Tìm chuyên ngành (IT, tài chính, ERP, y tế...)", "Search domain (IT, finance, ERP, healthcare...)"), text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .foregroundStyle(StudioTheme.inkPrimary)
@@ -57,7 +62,7 @@ struct DomainPickerPopover: View {
                                 .foregroundStyle(StudioTheme.inkMuted)
                         }
                         .buttonStyle(.plain)
-                        .help("Xóa từ khóa tìm kiếm")
+                        .help(t("Xóa từ khóa tìm kiếm", "Clear search query"))
                     }
                 }
                 .padding(.horizontal, 8)
@@ -82,10 +87,10 @@ struct DomainPickerPopover: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 20, weight: .light))
                         .foregroundStyle(StudioTheme.inkMuted)
-                    Text("Không tìm thấy chuyên ngành phù hợp")
+                    Text(t("Không tìm thấy chuyên ngành phù hợp", "No matching domain found"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(StudioTheme.inkSecondary)
-                    Button("Dùng chế độ Bình thường") {
+                    Button(t("Dùng chế độ Bình thường", "Use General Mode")) {
                         selectedDomainID = TranslationDomain.defaultID
                         onSelect()
                     }
@@ -100,7 +105,7 @@ struct DomainPickerPopover: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         if isSearching {
-                            Text("\(filteredDomains.count) chuyên ngành phù hợp")
+                            Text(appLanguage.format("{0} chuyên ngành phù hợp", "{0} matching domains", "\(filteredDomains.count)"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(StudioTheme.inkMuted)
                                 .padding(.horizontal, 6)
@@ -113,7 +118,7 @@ struct DomainPickerPopover: View {
                             ForEach(DomainCategory.allCases) { category in
                                 let items = filteredDomains.filter { $0.category == category }
                                 if !items.isEmpty {
-                                    Text(category.displayName.uppercased())
+                                    Text(category.displayName(in: appLanguage).uppercased())
                                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(StudioTheme.inkMuted)
                                         .padding(.horizontal, 6)
@@ -149,15 +154,22 @@ struct DomainPickerPopover: View {
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(domain.displayName)
+                    Text(domain.localizedDisplayName(in: appLanguage))
                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? StudioTheme.accentTealBright : StudioTheme.inkPrimary)
                         .lineLimit(1)
 
-                    Text(domain.subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(StudioTheme.inkMuted)
-                        .lineLimit(1)
+                    if appLanguage.isVietnamese {
+                        Text(domain.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.inkMuted)
+                            .lineLimit(1)
+                    } else {
+                        Text(domain.localizedShortLabel(in: appLanguage))
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.inkMuted)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 6)

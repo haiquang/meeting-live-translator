@@ -34,7 +34,7 @@ public final class LiveTranslateClient: @unchecked Sendable {
     public var onOutputTranslation: ((String) -> Void)?
     public var onTurnComplete: (() -> Void)?
 
-    private let session: URLSession
+    private var session: URLSession!
     private let queue = DispatchQueue(label: "com.meetinglivetranslator.ws.translate")
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -53,9 +53,54 @@ public final class LiveTranslateClient: @unchecked Sendable {
     public private(set) var isTranslationOutputEnabled: Bool = true
 
     public init() {
-        let config = URLSessionConfiguration.default
+        self.session = Self.makeFreshSession()
+    }
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    private static func makeFreshSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config)
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config)
+    }
+
+    private func rebuildSessionLocked() {
+        let oldTask = webSocketTask
+        webSocketTask = nil
+        isSetupComplete = false
+        oldTask?.cancel(with: .normalClosure, reason: nil)
+        session?.invalidateAndCancel()
+        session = Self.makeFreshSession()
+    }
+
+    public func resetTransport() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.pendingReconnectWorkItem?.cancel()
+            self.pendingReconnectWorkItem = nil
+            self.reconnectAttempt = 0
+            self.rebuildSessionLocked()
+            if !self.shouldStayConnected {
+                self.isBufferingForReconnect = false
+                self.reconnectBuffer.clear()
+                self.emitState(.disconnected)
+            }
+        }
+    }
+
+    public func reconnectNowIfNeeded() {
+        queue.async { [weak self] in
+            guard let self, self.shouldStayConnected else { return }
+            self.pendingReconnectWorkItem?.cancel()
+            self.pendingReconnectWorkItem = nil
+            self.reconnectAttempt = 0
+            self.isBufferingForReconnect = true
+            self.rebuildSessionLocked()
+            self.openConnection(isReconnect: true)
+        }
     }
 
     public func connect(
@@ -78,6 +123,7 @@ public final class LiveTranslateClient: @unchecked Sendable {
             self.reconnectAttempt = 0
             self.isBufferingForReconnect = false
             self.reconnectBuffer.clear()
+            self.rebuildSessionLocked()
             self.openConnection(isReconnect: false)
         }
     }
@@ -91,8 +137,9 @@ public final class LiveTranslateClient: @unchecked Sendable {
             self.isSetupComplete = false
             self.isBufferingForReconnect = false
             self.reconnectBuffer.clear()
-            self.webSocketTask?.cancel(with: .normalClosure, reason: nil)
+            let oldTask = self.webSocketTask
             self.webSocketTask = nil
+            oldTask?.cancel(with: .normalClosure, reason: nil)
             self.emitState(.disconnected)
         }
     }
@@ -120,8 +167,9 @@ public final class LiveTranslateClient: @unchecked Sendable {
         pendingReconnectWorkItem?.cancel()
         pendingReconnectWorkItem = nil
         isSetupComplete = false
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
+        let oldTask = webSocketTask
         webSocketTask = nil
+        oldTask?.cancel(with: .goingAway, reason: nil)
 
         guard let url = GeminiProtocol.webSocketURL(apiKey: apiKey) else {
             emitState(.error("URL WebSocket không hợp lệ"))
@@ -146,6 +194,7 @@ public final class LiveTranslateClient: @unchecked Sendable {
                 guard let self else { return }
                 if let error {
                     self.queue.async {
+                        guard self.webSocketTask === task else { return }
                         self.handleDisconnect(errorMessage: "Lỗi gửi setup: \(error.localizedDescription)")
                     }
                 }
@@ -247,9 +296,10 @@ public final class LiveTranslateClient: @unchecked Sendable {
         }
 
         reconnectAttempt += 1
-        if reconnectAttempt <= 5 {
+        if reconnectAttempt <= 8 {
             isBufferingForReconnect = true
-            let delay = min(4.0, pow(2.0, Double(reconnectAttempt - 1)) * 0.5)
+            rebuildSessionLocked()
+            let delay = min(12.0, pow(2.0, Double(reconnectAttempt - 1)) * 0.5)
             emitState(.reconnecting)
             scheduleReconnect(delay: delay)
         } else {

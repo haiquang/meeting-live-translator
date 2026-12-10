@@ -1,4 +1,5 @@
 import XCTest
+import PDFKit
 @testable import MeetingCore
 
 final class CoreTests: XCTestCase {
@@ -255,6 +256,7 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(settings.autoSaveDirectoryPath.isEmpty)
         XCTAssertEqual(settings.targetLanguageCode, "vi")
         XCTAssertEqual(settings.translationDomainID, TranslationDomain.defaultID)
+        XCTAssertEqual(settings.minutesModel, "gemini-4-hydrogen")
     }
 
     func testTargetLanguageSelectionAndDynamicPrompts() throws {
@@ -555,5 +557,695 @@ final class CoreTests: XCTestCase {
             translationDomainID: "insurance"
         )
         XCTAssertTrue(questionPrompt.contains("Insurance, Underwriting & Risk Management"))
+    }
+
+    func testMeetingMinutesFormatterAndAssembly() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let end = start.addingTimeInterval(3725)
+
+        let viMeta = MeetingMinutesMetadata(
+            title: "Rà soát API Gateway",
+            startedAt: start,
+            endedAt: end,
+            durationSeconds: 3725,
+            sourceName: "Google Chrome",
+            targetLanguageCode: "vi",
+            translationDomainID: "erp_sap",
+            attendeesHint: "Quang, Partner A"
+        )
+        let header = MeetingMinutesFormatter.buildMetadataSection(metadata: viMeta)
+        XCTAssertTrue(header.contains("# BIÊN BẢN CUỘC HỌP"))
+        XCTAssertTrue(header.contains("**Chủ đề:** Rà soát API Gateway"))
+        XCTAssertTrue(header.contains("`1:02:05`"))
+        XCTAssertTrue(header.contains("ERP, SAP & Hệ thống DN"))
+        XCTAssertTrue(header.contains("Quang, Partner A"))
+
+        let enMeta = MeetingMinutesMetadata(
+            title: "",
+            startedAt: start,
+            endedAt: start.addingTimeInterval(1800),
+            durationSeconds: 1800,
+            sourceName: "Zoom",
+            targetLanguageCode: "en",
+            translationDomainID: "general",
+            attendeesHint: ""
+        )
+        let enHeader = MeetingMinutesFormatter.buildMetadataSection(metadata: enMeta)
+        XCTAssertTrue(enHeader.contains("# MINUTES OF MEETING"))
+        XCTAssertTrue(enHeader.contains("_TBD_"))
+
+        let noisyAI = """
+        ```markdown
+        # BIÊN BẢN CUỘC HỌP
+
+        ## I. Thông tin chung
+        | Mục | Chi tiết |
+        | :--- | :--- |
+        | **Ngày** | 2026 |
+
+        ## II. Tóm tắt điều hành (Executive Summary)
+        Cuộc họp thống nhất dời cutover sang tuần sau.
+        ```
+        """
+        let assembled = MeetingMinutesFormatter.assemble(metadata: viMeta, aiBody: noisyAI)
+        XCTAssertEqual(assembled.components(separatedBy: "# BIÊN BẢN CUỘC HỌP").count - 1, 1)
+        XCTAssertEqual(assembled.components(separatedBy: "## I. Thông tin chung").count - 1, 1)
+        XCTAssertTrue(assembled.contains("## II. Tóm tắt điều hành (Executive Summary)"))
+        XCTAssertFalse(assembled.contains("```"))
+    }
+
+    func testMeetingMinutesSetupAndPrompt() throws {
+        let textSetup = try GeminiProtocol.buildMeetingMinutesSetupJSON(
+            model: "models/gemini-4-live",
+            targetLanguageCode: "vi",
+            translationDomainID: "finance_banking",
+            glossary: "EBITDA",
+            useAudioModality: false
+        )
+        let textData = try XCTUnwrap(textSetup.data(using: .utf8))
+        let textRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: textData) as? [String: Any])
+        let setupObj = try XCTUnwrap(textRoot["setup"] as? [String: Any])
+        let genConfig = try XCTUnwrap(setupObj["generationConfig"] as? [String: Any])
+        XCTAssertEqual(genConfig["responseModalities"] as? [String], ["TEXT"])
+        XCTAssertTrue(textSetup.contains("Finance, Banking & Accounting"))
+        XCTAssertTrue(textSetup.contains("Chưa xác định"))
+
+        let audioSetup = try GeminiProtocol.buildMeetingMinutesSetupJSON(
+            model: "models/gemini-4-live",
+            targetLanguageCode: "ja",
+            translationDomainID: "general",
+            glossary: "",
+            useAudioModality: true
+        )
+        XCTAssertTrue(audioSetup.contains("outputAudioTranscription"))
+        XCTAssertTrue(audioSetup.contains("Japanese"))
+
+        let meta = MeetingMinutesMetadata(
+            title: "Sprint Sync",
+            startedAt: Date(),
+            endedAt: Date(),
+            durationSeconds: 1200,
+            sourceName: "Google Meet",
+            targetLanguageCode: "vi",
+            translationDomainID: "software_it",
+            attendeesHint: ""
+        )
+        let promptFromSummary = GeminiProtocol.buildMeetingMinutesPrompt(
+            stageSummariesText: ["[Chặng 1 · 00:00 – 10:00] Chốt kiến trúc API mới."],
+            recentSummaryNotesText: ["[10:00 – 10:30] Nam phụ trách update Jira trước thứ Sáu."],
+            fallbackTranscriptLines: ["Should not use fallback"],
+            questionHistoryText: ["hỏi về deadline migration"],
+            metadata: meta,
+            glossary: "Cutover = chuyển đổi"
+        )
+        XCTAssertTrue(promptFromSummary.contains("## V. Kế hoạch hành động (Action Items)"))
+        XCTAssertTrue(promptFromSummary.contains("Chốt kiến trúc API mới"))
+        XCTAssertTrue(promptFromSummary.contains("Nam phụ trách update Jira"))
+        XCTAssertFalse(promptFromSummary.contains("Should not use fallback"))
+        XCTAssertTrue(promptFromSummary.contains("hỏi về deadline migration"))
+
+        let fallbackPrompt = GeminiProtocol.buildMeetingMinutesPrompt(
+            stageSummariesText: [],
+            recentSummaryNotesText: [],
+            fallbackTranscriptLines: ["We agreed to ship next Monday."],
+            questionHistoryText: [],
+            metadata: meta,
+            glossary: ""
+        )
+        XCTAssertTrue(fallbackPrompt.contains("We agreed to ship next Monday."))
+
+        XCTAssertEqual(
+            GeminiProtocol.generateContentURL(model: "gemini-4-hydrogen")?.absoluteString,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+        )
+
+        let bodyData = try GeminiProtocol.buildMeetingMinutesGenerateContentBody(
+            targetLanguageCode: "vi",
+            translationDomainID: "software_it",
+            stageSummariesText: ["[Chặng 1] Chốt API mới."],
+            recentSummaryNotesText: ["[10:00 – 10:30] Nam update Jira."],
+            fallbackTranscriptLines: [],
+            questionHistoryText: [],
+            metadata: meta,
+            glossary: ""
+        )
+        let bodyRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        XCTAssertNotNil(bodyRoot["systemInstruction"])
+        XCTAssertNotNil(bodyRoot["contents"])
+        XCTAssertNotNil(bodyRoot["generationConfig"])
+
+        let okResponse = Data(#"""
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  { "text": "## II. Tóm tắt điều hành\n" },
+                  { "text": "Cuộc họp đã chốt lịch phát hành." }
+                ]
+              }
+            }
+          ]
+        }
+        """#.utf8)
+        let parsed = try GeminiProtocol.parseGenerateContentResponse(okResponse)
+        XCTAssertTrue(parsed.contains("Cuộc họp đã chốt lịch phát hành."))
+
+        let errResponse = Data(#"{"error":{"code":429,"message":"Rate limit exceeded"}}"#.utf8)
+        XCTAssertThrowsError(try GeminiProtocol.parseGenerateContentResponse(errResponse))
+    }
+
+    func testMeetingAutoSaveStoreMinutesWrite() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mlt-minutes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = MeetingAutoSaveStore()
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let savedURL: URL? = await withCheckedContinuation { continuation in
+            store.saveMinutesAsync(
+                markdown: "# BIÊN BẢN CUỘC HỌP\nNội dung test",
+                sessionStartedAt: startedAt,
+                directoryPath: tempRoot.path
+            ) { result in
+                if case let .success(url) = result {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+
+        let unwrappedURL = try XCTUnwrap(savedURL)
+        XCTAssertTrue(unwrappedURL.lastPathComponent.hasPrefix("bien-ban-"))
+        XCTAssertTrue(unwrappedURL.lastPathComponent.hasSuffix(".md"))
+        XCTAssertEqual(try String(contentsOf: unwrappedURL, encoding: .utf8), "# BIÊN BẢN CUỘC HỌP\nNội dung test")
+    }
+
+    @MainActor
+    func testStopAndSleepResetInFlightSummaryState() {
+        let suiteName = "CoreTests.Lifecycle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.apiKey = "AIza-test-key"
+        settings.enableAutoSave = false
+        let vm = MeetingSessionViewModel(settings: settings)
+
+        vm.enEntries = [TranscriptEntry(text: "Let's finalize the deployment schedule.", isFinal: true)]
+        vm.triggerSummaryNow(manual: true)
+        XCTAssertTrue(vm.isUpdatingSummary)
+        XCTAssertEqual(vm.summaryNotes.count, 1)
+
+        vm.isCompressingStage = true
+        vm.isGeneratingQuestion = true
+
+        vm.stop()
+
+        XCTAssertFalse(vm.isRunning)
+        XCTAssertFalse(vm.isUpdatingSummary)
+        XCTAssertFalse(vm.isCompressingStage)
+        XCTAssertFalse(vm.isGeneratingQuestion)
+        XCTAssertTrue(vm.summaryNotes.isEmpty)
+
+        // Trigger again and verify sleep handler also resets in-flight state cleanly
+        vm.triggerSummaryNow(manual: true)
+        vm.isCompressingStage = true
+        vm.isGeneratingQuestion = true
+        vm.isRunning = true
+
+        vm.handleSystemWillSleep()
+        XCTAssertFalse(vm.isRunning)
+        XCTAssertFalse(vm.isUpdatingSummary)
+        XCTAssertFalse(vm.isCompressingStage)
+        XCTAssertFalse(vm.isGeneratingQuestion)
+        XCTAssertTrue(vm.summaryNotes.isEmpty)
+        vm.stop()
+    }
+
+    @MainActor
+    func testMeetingMinutesExportDOCXAndPDF() throws {
+        let sampleMD = """
+        # BIÊN BẢN CUỘC HỌP
+        **Chủ đề:** Quy trình tiếp nhận Đơn đặt hàng (PO) & Cấu trúc Ochan API
+
+        ## I. Thông tin chung
+        | Mục | Chi tiết |
+        | :--- | :--- |
+        | **Ngày họp** | 2026-12-10 |
+        | **Thời gian** | 09:45 – 09:51 (`06:06`) |
+        | **Hình thức / Nguồn** | Trực tuyến (History (meeting-2026-12-10_09-45-14.md)) |
+        | **Ngôn ngữ biên bản** | Tiếng Việt |
+        | **Chuyên ngành** | Logistics & Xuất nhập khẩu |
+        | **Thành phần tham dự** | _Cần bổ sung_ |
+
+        ## II. Tóm tắt điều hành (Executive Summary)
+        Cuộc họp tập trung chuẩn hóa quy trình thực hiện Đơn đặt hàng (PO), công tác chuẩn bị dữ liệu gốc (Master Data) và cấu trúc định danh đối tượng trên hệ thống Ochan (bao gồm cả giao diện người dùng và API). Kết luận trọng tâm là nhà cung cấp bắt buộc phải đợi khách hàng đăng tải Đơn đặt hàng chính thức trước khi phản hồi, đồng thời cần nắm vững quy tắc phân biệt địa điểm nội bộ và đối tác kinh doanh thông qua trường dữ liệu `owning organization ID` trên API.
+
+        ## III. Nội dung thảo luận chính
+        ### 3.1 Quy trình tiếp nhận và xử lý Đơn đặt hàng (PO)
+        - **Bối cảnh:** Đảm bảo các bên trong chuỗi cung ứng tuân thủ đúng trình tự xử lý đơn hàng và chuẩn bị sẵn sàng dữ liệu đầu vào trước khi giao dịch.
+        - **Các ý chính đã thảo luận:**
+          - Quy trình thực hiện đơn hàng bắt buộc phải đi theo đúng trình tự: nhà cung cấp phải chờ khách hàng đăng tải Đơn đặt hàng trước khi tiến hành phản hồi.
+          - Dữ liệu chính thức từ Đơn đặt hàng của khách hàng là cơ sở bắt buộc để xử lý các giao dịch tiếp theo.
+          - Nhà cung cấp cần chủ động tập hợp thông tin định danh, thông tin tổ chức và chuẩn bị sẵn dữ liệu gốc về địa điểm cũng như danh mục hàng hóa.
+        - **Rủi ro / Vướng mắc:** Nghiêm cấm tuyệt đối việc nhà cung cấp tự ý tạo Đơn đặt hàng trên hệ thống thay cho khách hàng nhằm tránh sai lệch dữ liệu và quy trình vận hành.
+
+        ### 3.2 Cấu trúc Dữ liệu gốc và Định danh đối tượng trên Giao diện Ochan vs. API
+        - **Bối cảnh:** Làm rõ cách hệ thống phân loại các cơ sở thuộc sở hữu nội bộ (kho hàng, nhà máy, trang trại) và các đối tác giao thương, cũng như cách ánh xạ dữ liệu này trên giao diện lập trình ứng dụng (API).
+        - **Các ý chính đã thảo luận:**
+          - Trên giao diện Ochan: Hệ thống tách biệt rõ 2 nhóm đối tượng gồm Địa điểm (cơ sở thuộc sở hữu của tổ chức như trang trại, nhà máy, kho hàng) và Đối tác kinh doanh (các đơn vị có quan hệ giao thương như khách hàng, nhà cung cấp, nhà đồng sản xuất).
+          - Trên API: Cả địa điểm và đối tác kinh doanh đều quy về một đối tượng duy nhất là `site`. Hệ thống phân biệt đối tượng dựa vào trường `owning organization ID`: điền mã này cho `site` nội bộ, hoặc để trống để hệ thống tự động nhận diện đó là đối tác kinh doanh.
+          - Áp dụng ví dụ thực tế: Nhà cung cấp Thonda sử dụng mã CNUF làm mã nhận diện doanh nghiệp duy nhất. Khi khai báo nhiều địa điểm nội bộ, Thonda sử dụng điểm cuối địa điểm (`site endpoint`) kèm mã tổ chức sở hữu.
+        - **Rủi ro / Vướng mắc:** Có sự khác biệt về thuật ngữ giữa giao diện người dùng và tài liệu API (`site` gộp chung cả địa điểm nội bộ và đối tác kinh doanh).
+
+        ## IV. Các quyết định đã thống nhất
+        > Tuyệt đối không tự ý tạo Đơn đặt hàng trên hệ thống thay cho khách hàng; nhà cung cấp bắt buộc phải đợi khách hàng đăng tải Đơn đặt hàng chính thức trước khi phản hồi và triển khai các bước tiếp theo.
+        > Áp dụng quy tắc phân biệt đối tượng trên API đối với `site`: ghi nhận thông tin vào trường `owning organization ID` cho các địa điểm thuộc sở hữu nội bộ và để trống trường này khi khai báo đối tác kinh doanh.
+
+        ## V. Kế hoạch hành động (Action Items)
+        | STT | Hạng mục công việc | Người phụ trách (PIC) | Thời hạn | Ghi chú |
+        | :--- | :--- | :--- | :--- | :--- |
+        | 1 | Tập hợp thông tin định danh, thông tin tổ chức và chuẩn bị dữ liệu gốc (địa điểm, danh mục hàng hóa) | Nhà cung cấp (Chưa xác định cá nhân) | Chưa xác định | Phục vụ công tác chuẩn bị cho các giao dịch sau khi nhận Đơn đặt hàng chính thức từ khách hàng. |
+        | 2 | Làm rõ cách sử dụng trường `owning organization ID` và mã CNUF thông qua ví dụ thực tế (Thonda, Decathlon) | Chưa xác định | Chưa xác định | Giải quyết thắc mắc của người tham dự về việc chưa hiểu `owning organization ID`. |
+
+        ## VI. Vấn đề tồn đọng & Câu hỏi mở
+        - Người tham dự vẫn chưa hiểu rõ trường `owning organization ID` và cách vận dụng chính xác trong quá trình khai báo dữ liệu.
+        - Sự khác biệt về thuật ngữ giữa giao diện người dùng Ochan và API vẫn còn gây lúng túng, cần được làm rõ thêm qua các tình huống cụ thể.
+
+        ## VII. Bước tiếp theo
+        - Nghỉ giải lao ngắn để người tham dự hệ thống hóa lại các nội dung phức tạp về định danh và dữ liệu gốc.
+        - Tiếp tục phiên thảo luận bằng ví dụ thực tế của Thonda (dùng mã CNUF, phân biệt cách khai báo địa điểm nội bộ so với nhà cung cấp cấp 2 và khách hàng Decathlon).
+        - Nhà cung cấp hoàn thiện dữ liệu gốc về địa điểm và danh mục hàng hóa.
+        """
+
+        let html = MeetingMinutesExporter.renderHTML(markdown: sampleMD, documentTitle: "Biên bản test")
+        XCTAssertTrue(html.contains("<table>"))
+        XCTAssertTrue(html.contains("<colgroup>"))
+        XCTAssertTrue(html.contains("<blockquote>"))
+        XCTAssertTrue(html.contains("Biên bản test"))
+        XCTAssertTrue(html.contains("owning organization ID"))
+
+        let docxData = try MeetingMinutesExporter.exportDOCX(markdown: sampleMD, documentTitle: "Biên bản test")
+        XCTAssertGreaterThan(docxData.count, 1000)
+        // Standard DOCX is a ZIP container starting with PK\x03\x04
+        XCTAssertEqual(Array(docxData.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        let docxString = String(decoding: docxData, as: UTF8.self)
+        XCTAssertTrue(docxString.contains("[Content_Types].xml"))
+        XCTAssertTrue(docxString.contains("word/document.xml"))
+        XCTAssertTrue(docxString.contains(#"<w:pgSz w:w="11906" w:h="16838"/>"#))
+        XCTAssertTrue(docxString.contains(#"<w:tblLayout w:type="fixed"/>"#))
+        XCTAssertTrue(docxString.contains("<w:tblHeader/>"))
+        XCTAssertTrue(docxString.contains("Tập hợp thông tin định danh"))
+
+        let pdfData = try MeetingMinutesExporter.exportPDF(markdown: sampleMD, documentTitle: "Biên bản test")
+        XCTAssertGreaterThan(pdfData.count, 1000)
+        XCTAssertEqual(String(data: pdfData.prefix(5), encoding: .ascii), "%PDF-")
+        let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+        XCTAssertGreaterThanOrEqual(pdfDoc.pageCount, 2)
+        for idx in 0..<pdfDoc.pageCount {
+            let page = try XCTUnwrap(pdfDoc.page(at: idx))
+            let box = page.bounds(for: .mediaBox)
+            XCTAssertEqual(box.width, 595.28, accuracy: 1.0)
+            XCTAssertEqual(box.height, 841.89, accuracy: 1.0)
+        }
+    }
+
+    func testWebSocketClientsResetTransportAndDisconnectSafely() {
+        let translate = LiveTranslateClient()
+        let summary = LiveSummaryClient()
+        let refiner = LiveTranslationRefinerClient()
+        let coach = LiveQuestionCoachClient()
+        let minutes = GeminiMinutesClient()
+
+        translate.resetTransport()
+        summary.resetTransport()
+        refiner.resetTransport()
+        coach.resetTransport()
+        minutes.cancel()
+
+        translate.disconnect()
+        summary.disconnect()
+        refiner.disconnect()
+        coach.disconnect()
+    }
+
+    func testGemmaBodyInlinesSystemInstruction() throws {
+        let meta = MeetingMinutesMetadata(
+            title: "Sprint Review",
+            startedAt: Date(),
+            endedAt: Date(),
+            durationSeconds: 900,
+            sourceName: "Zoom",
+            targetLanguageCode: "vi",
+            translationDomainID: "software_it"
+        )
+
+        let gemmaData = try GeminiProtocol.buildMeetingMinutesGenerateContentBody(
+            model: "gemma-4-31b-it",
+            targetLanguageCode: "vi",
+            translationDomainID: "software_it",
+            stageSummariesText: [],
+            recentSummaryNotesText: ["[00:00 – 00:30] Đã review API."],
+            fallbackTranscriptLines: [],
+            questionHistoryText: [],
+            metadata: meta,
+            glossary: ""
+        )
+        let gemmaRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: gemmaData) as? [String: Any])
+        XCTAssertNil(gemmaRoot["systemInstruction"])
+        let gemmaContents = try XCTUnwrap(gemmaRoot["contents"] as? [[String: Any]])
+        let gemmaParts = try XCTUnwrap(gemmaContents.first?["parts"] as? [[String: Any]])
+        let gemmaText = try XCTUnwrap(gemmaParts.first?["text"] as? String)
+        XCTAssertTrue(gemmaText.contains("thư ký điều hành"))
+        XCTAssertTrue(gemmaText.contains("Đã review API."))
+
+        let flashData = try GeminiProtocol.buildMeetingMinutesGenerateContentBody(
+            model: "gemini-3.8-flash",
+            targetLanguageCode: "vi",
+            translationDomainID: "software_it",
+            stageSummariesText: [],
+            recentSummaryNotesText: ["[00:00 – 00:30] Đã review API."],
+            fallbackTranscriptLines: [],
+            questionHistoryText: [],
+            metadata: meta,
+            glossary: ""
+        )
+        let flashRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: flashData) as? [String: Any])
+        XCTAssertNotNil(flashRoot["systemInstruction"])
+    }
+
+    func testMinutesRetryAndFallbackChain() async throws {
+        XCTAssertEqual(
+            GeminiMinutesClient.buildModelChain(primaryModel: "gemini-4-hydrogen"),
+            ["gemini-4-hydrogen", "gemini-3.8-flash", "gemma-4-31b-it"]
+        )
+        XCTAssertEqual(
+            GeminiMinutesClient.buildModelChain(primaryModel: "gemini-3.8-flash"),
+            ["gemini-3.8-flash", "gemma-4-31b-it"]
+        )
+
+        actor CallRecorder {
+            var calls: [String] = []
+            var statuses: [String] = []
+            func recordCall(_ model: String) -> Int {
+                calls.append(model)
+                return calls.count
+            }
+            func recordStatus(_ status: String) {
+                statuses.append(status)
+            }
+            func getCalls() -> [String] { calls }
+            func getStatuses() -> [String] { statuses }
+        }
+
+        // 1. Transient 503 retry succeeds on primary
+        let retryRecorder = CallRecorder()
+        let retryResult = try await GeminiMinutesClient.executeWithRetryAndFallback(
+            models: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemma-4-31b-it"],
+            maxAttemptsPerModel: 2,
+            retryDelayNanoseconds: 1_000_000,
+            onStatus: { status in Task { await retryRecorder.recordStatus(status) } }
+        ) { model in
+            let n = await retryRecorder.recordCall(model)
+            if n == 1 {
+                throw NSError(domain: "Test", code: 503, userInfo: [NSLocalizedDescriptionKey: "Service unavailable"])
+            }
+            return "OK primary"
+        }
+        XCTAssertEqual(retryResult.usedModel, "gemini-4-hydrogen")
+        XCTAssertEqual(retryResult.attemptCount, 2)
+        let retryCalls = await retryRecorder.getCalls()
+        XCTAssertEqual(retryCalls, ["gemini-4-hydrogen", "gemini-4-hydrogen"])
+
+        // 2. 429 skips retry on hydrogen -> 503 twice on flash -> succeeds on gemma-4-31b-it
+        let fallbackRecorder = CallRecorder()
+        let fallbackResult = try await GeminiMinutesClient.executeWithRetryAndFallback(
+            models: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemma-4-31b-it"],
+            maxAttemptsPerModel: 2,
+            retryDelayNanoseconds: 1_000_000,
+            onStatus: { status in Task { await fallbackRecorder.recordStatus(status) } }
+        ) { model in
+            _ = await fallbackRecorder.recordCall(model)
+            if model == "gemini-4-hydrogen" {
+                throw NSError(domain: "Test", code: 429, userInfo: [NSLocalizedDescriptionKey: "HTTP 429: Quota exceeded"])
+            }
+            if model == "gemini-3.8-flash" {
+                throw NSError(domain: "Test", code: 503, userInfo: [NSLocalizedDescriptionKey: "HTTP 503: Overloaded"])
+            }
+            return "OK gemma"
+        }
+        XCTAssertEqual(fallbackResult.usedModel, "gemma-4-31b-it")
+        XCTAssertEqual(fallbackResult.attemptCount, 4)
+        let fallbackCalls = await fallbackRecorder.getCalls()
+        XCTAssertEqual(fallbackCalls, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.8-flash", "gemma-4-31b-it"])
+
+        // 3. 401 invalid API key aborts immediately
+        let authRecorder = CallRecorder()
+        do {
+            _ = try await GeminiMinutesClient.executeWithRetryAndFallback(
+                models: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemma-4-31b-it"],
+                maxAttemptsPerModel: 2,
+                retryDelayNanoseconds: 1_000_000
+            ) { model in
+                _ = await authRecorder.recordCall(model)
+                throw NSError(domain: "Test", code: 401, userInfo: [NSLocalizedDescriptionKey: "API key not valid"])
+            }
+            XCTFail("Expected 401 to throw immediately")
+        } catch {
+            let authCalls = await authRecorder.getCalls()
+            XCTAssertEqual(authCalls, ["gemini-4-hydrogen"])
+        }
+    }
+
+    func testMeetingHistoryParseRoundTrip() {
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let stages = [
+            StageSummary(
+                stageIndex: 1,
+                elapsedStart: 0,
+                elapsedEnd: 600,
+                coveredNoteCount: 12,
+                bullets: ["Chốt flow đơn hàng PO", "Xác nhận mã CNUF"],
+                rawText: "- Chốt flow đơn hàng PO\n- Xác nhận mã CNUF",
+                createdAt: startedAt.addingTimeInterval(600)
+            )
+        ]
+        let notes = [
+            SummaryNote(
+                elapsedStart: 600,
+                elapsedEnd: 3725,
+                createdAt: startedAt.addingTimeInterval(3725),
+                bullets: ["Phân biệt site nội bộ và business partner", "Để trống owningOrganizationId cho đối tác"],
+                rawText: "- Phân biệt site nội bộ và business partner\n- Để trống owningOrganizationId cho đối tác",
+                isFinal: true
+            )
+        ]
+        let en = [
+            TranscriptEntry(timestamp: startedAt.addingTimeInterval(15), text: "You must wait for the customer PO.", isFinal: true)
+        ]
+        let vi = [
+            TranscriptEntry(timestamp: startedAt.addingTimeInterval(16), text: "Bạn phải đợi PO từ khách hàng.", isFinal: true)
+        ]
+        let questions = [
+            QuestionChatMessage(role: .user, text: "thắc mắc về site và business partner", timestamp: startedAt.addingTimeInterval(700)),
+            QuestionChatMessage(role: .assistant, text: "How do we mark a site as a business partner?", timestamp: startedAt.addingTimeInterval(702))
+        ]
+
+        let markdown = MeetingExportFormatter.markdown(
+            en: en,
+            vi: vi,
+            summaryNotes: notes,
+            startedAt: startedAt,
+            targetLanguageCode: "vi",
+            translationDomainID: "logistics_supply_chain",
+            stageSummaries: stages,
+            questionMessages: questions
+        )
+
+        let fakeURL = URL(fileURLWithPath: "/tmp/meeting-2026-12-10_09-06-22.md")
+        let parsed = MeetingHistoryStore.parseMarkdown(markdown, fileURL: fakeURL)
+
+        XCTAssertTrue(parsed.hasUsableContent)
+        XCTAssertEqual(parsed.targetLanguageCode, "vi")
+        XCTAssertEqual(parsed.translationDomainID, "logistics_supply_chain")
+        XCTAssertEqual(parsed.durationSeconds, 3725)
+        XCTAssertEqual(parsed.stageSummariesText, ["[Chặng 1 · 00:00 – 10:00] Chốt flow đơn hàng PO; Xác nhận mã CNUF"])
+        XCTAssertEqual(parsed.summaryNotesText, ["[10:00 – 1:02:05] Phân biệt site nội bộ và business partner; Để trống owningOrganizationId cho đối tác"])
+        XCTAssertEqual(parsed.fallbackTranscriptLines, ["You must wait for the customer PO."])
+        XCTAssertEqual(parsed.questionTopics, ["thắc mắc về site và business partner"])
+    }
+
+    func testMeetingHistoryListSessionsAndPairedMinutes() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mlt-history-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let olderURL = tempRoot.appendingPathComponent("meeting-2026-12-10_08-30-00.md")
+        let newerURL = tempRoot.appendingPathComponent("meeting-2026-12-10_09-45-14.md")
+        let pairedMinutesURL = tempRoot.appendingPathComponent("bien-ban-2026-12-10_09-45-14.md")
+
+        let olderMD = """
+        # Meeting Live Transcript & Key Points
+        - **Bắt đầu:** 2026-12-10 08:30:00
+        - **Ngôn ngữ dịch:** Tiếng Việt (`vi`)
+        - **Chuyên ngành dịch:** Bình thường (Mặc định)
+
+        ## Ghi chú ý chính theo từng khoảng thời gian (Tiếng Việt)
+        ### [00:00 – 00:30]
+        - Giới thiệu tổng quan hệ thống cũ.
+
+        ## Transcript Gốc (Original)
+        - **[08:30:05]** Welcome to the kickoff call.
+        """
+        let newerMD = """
+        # Meeting Live Transcript & Key Points
+        - **Bắt đầu:** 2026-12-10 09:45:14
+        - **Ngôn ngữ dịch:** Tiếng Việt (`vi`)
+        - **Chuyên ngành dịch:** Logistics & Xuất nhập khẩu
+
+        ## Ghi chú ý chính theo từng khoảng thời gian (Tiếng Việt)
+        ### [00:00 – 00:36]
+        - Chốt thứ tự xử lý PO với Decathlon.
+        - Cần dữ liệu master data cho site.
+
+        ## Transcript Gốc (Original)
+        - **[09:45:17]** Sequence is critical for PO processing.
+        """
+
+        try olderMD.write(to: olderURL, atomically: true, encoding: .utf8)
+        try newerMD.write(to: newerURL, atomically: true, encoding: .utf8)
+        try "# BIÊN BẢN CUỘC HỌP\nNội dung cũ".write(to: pairedMinutesURL, atomically: true, encoding: .utf8)
+
+        let sessions = MeetingHistoryStore.listSessions(in: tempRoot.path)
+        XCTAssertEqual(sessions.count, 2)
+        XCTAssertEqual(sessions[0].fileName, "meeting-2026-12-10_09-45-14.md")
+        XCTAssertEqual(sessions[1].fileName, "meeting-2026-12-10_08-30-00.md")
+        XCTAssertTrue(sessions[0].hasExistingMinutes)
+        XCTAssertEqual(sessions[0].existingMinutesURL?.lastPathComponent, "bien-ban-2026-12-10_09-45-14.md")
+        XCTAssertFalse(sessions[1].hasExistingMinutes)
+        XCTAssertEqual(sessions[0].summaryCount, 1)
+        XCTAssertEqual(sessions[0].transcriptCount, 1)
+        XCTAssertTrue(sessions[0].previewText.contains("Chốt thứ tự xử lý PO"))
+    }
+
+    func testMeetingHistoryParseExternalFallbackMarkdown() {
+        let externalMD = """
+        # Notes from Partner Call
+        - Discussed warehouse onboarding timeline for Q1.
+        - Agreed to validate CNUF codes before Friday.
+        """
+        let parsed = MeetingHistoryStore.parseMarkdown(
+            externalMD,
+            fileURL: URL(fileURLWithPath: "/tmp/partner-notes.md")
+        )
+        XCTAssertTrue(parsed.hasUsableContent)
+        XCTAssertEqual(parsed.fallbackTranscriptLines, [
+            "Discussed warehouse onboarding timeline for Q1.",
+            "Agreed to validate CNUF codes before Friday."
+        ])
+    }
+
+    func testAppLanguageSettingsAndLocalization() {
+        let suiteName = "CoreTests.AppLanguage.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.appLanguageCode, "vi")
+        XCTAssertEqual(settings.appLanguage, .vietnamese)
+
+        settings.appLanguageCode = "en"
+        let reloaded = AppSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.appLanguageCode, "en")
+        XCTAssertEqual(reloaded.appLanguage, .english)
+
+        reloaded.appLanguage = .system
+        XCTAssertEqual(AppSettings(defaults: defaults).appLanguageCode, "system")
+
+        for lang in AppLanguage.allCases where lang != .system {
+            reloaded.appLanguage = lang
+            XCTAssertEqual(AppSettings(defaults: defaults).appLanguage, lang)
+            XCTAssertEqual(lang.resolved, lang)
+        }
+
+        XCTAssertEqual(AppLanguage.vietnamese.text("Bắt đầu", "Start"), "Bắt đầu")
+        XCTAssertEqual(AppLanguage.english.text("Bắt đầu", "Start"), "Start")
+        XCTAssertEqual(AppLanguage.chineseSimplified.text("Bắt đầu", "Start"), "开始")
+        XCTAssertEqual(AppLanguage.japanese.text("Bắt đầu", "Start"), "開始")
+        XCTAssertEqual(AppLanguage.korean.text("Bắt đầu", "Start"), "시작")
+        XCTAssertEqual(AppLanguage.french.text("Bắt đầu", "Start"), "Démarrer")
+        XCTAssertEqual(AppLanguage.spanish.text("Bắt đầu", "Start"), "Iniciar")
+        XCTAssertEqual(AppLanguage.german.text("Bắt đầu", "Start"), "Start")
+
+        XCTAssertEqual(AppLanguage.japanese.format("Đã lưu {0}", "Saved {0}", "10:15:00"), "保存済み 10:15:00")
+        XCTAssertEqual(AppLanguage.korean.format("Lỗi: {0}", "Error: {0}", "429"), "오류: 429")
+        XCTAssertEqual(AppLanguage.french.format("Lịch sử · {0}", "History · {0}", "2026-12-10"), "Historique · 2026-12-10")
+
+        XCTAssertEqual(ConnectionState.connected.label(in: .english), "Live")
+        XCTAssertEqual(ConnectionState.connected.label(in: .japanese), "ライブ中")
+        XCTAssertEqual(ConnectionState.disconnected.label(in: .vietnamese), "Chưa kết nối")
+        XCTAssertTrue(AudioSourceOption.systemAll.displayName(in: .english).contains("All System Audio"))
+        XCTAssertEqual(TranslationDomain.general.localizedDisplayName(in: .english), "General (Default)")
+        XCTAssertEqual(TranslationDomain.general.localizedDisplayName(in: .japanese), "一般（標準）")
+        XCTAssertEqual(TranslationDomain.general.localizedShortLabel(in: .english), "General")
+        XCTAssertEqual(TranslationDomain.general.localizedShortLabel(in: .german), "Allgemein")
+
+        // Verify every catalog entry has non-empty strings for all 6 extra languages and preserves placeholders
+        for (enKey, localized) in AppLocalizationCatalog.entries {
+            let pairs: [(AppLanguage, String)] = [
+                (.chineseSimplified, localized.zh),
+                (.japanese, localized.ja),
+                (.korean, localized.ko),
+                (.french, localized.fr),
+                (.spanish, localized.es),
+                (.german, localized.de)
+            ]
+            for (lang, value) in pairs {
+                XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty \(lang.rawValue) translation for \(enKey)")
+                if enKey.contains("{0}") {
+                    XCTAssertTrue(value.contains("{0}"), "Missing {0} in \(lang.rawValue) for \(enKey)")
+                }
+                if enKey.contains("{1}") {
+                    XCTAssertTrue(value.contains("{1}"), "Missing {1} in \(lang.rawValue) for \(enKey)")
+                }
+            }
+        }
+    }
+
+    func testGeminiModelCatalogDefaultsAndMatching() {
+        let suiteName = "CoreTests.ModelCatalog.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.translateModel, GeminiModelCatalog.defaultTranslateModel)
+        XCTAssertEqual(settings.summaryModel, GeminiModelCatalog.defaultSummaryModel)
+        XCTAssertEqual(settings.minutesModel, GeminiModelCatalog.defaultMinutesModel)
+
+        XCTAssertEqual(
+            GeminiModelCatalog.matchingPresetID(for: "gemini-4-live", in: GeminiModelCatalog.summaryModels),
+            "models/gemini-4-live"
+        )
+        XCTAssertEqual(
+            GeminiModelCatalog.matchingPresetID(for: "models/gemini-4-live-translate", in: GeminiModelCatalog.translateModels),
+            "models/gemini-4-live-translate"
+        )
+        XCTAssertEqual(
+            GeminiModelCatalog.matchingPresetID(for: "gemini-4-hydrogen", in: GeminiModelCatalog.minutesModels),
+            "gemini-4-hydrogen"
+        )
+        XCTAssertNil(
+            GeminiModelCatalog.matchingPresetID(for: "custom-experimental-model", in: GeminiModelCatalog.minutesModels)
+        )
+
+        for option in GeminiModelCatalog.minutesModels {
+            XCTAssertEqual(GeminiMinutesClient.displayName(for: option.id), option.name)
+        }
+        XCTAssertTrue(GeminiModelCatalog.translateModels.first?.label(in: .vietnamese).contains("Mặc định") == true)
+        XCTAssertTrue(GeminiModelCatalog.translateModels.first?.label(in: .english).contains("Default") == true)
     }
 }

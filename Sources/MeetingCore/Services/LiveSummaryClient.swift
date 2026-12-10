@@ -41,9 +41,41 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
 
     public override init() {
         super.init()
-        let config = URLSessionConfiguration.default
+        self.session = makeFreshSession()
+    }
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    private func makeFreshSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    private func rebuildSessionLocked() {
+        let oldTask = webSocketTask
+        webSocketTask = nil
+        isSetupComplete = false
+        completedTurnsInSession = 0
+        oldTask?.cancel(with: .normalClosure, reason: nil)
+        session?.invalidateAndCancel()
+        session = makeFreshSession()
+    }
+
+    public func resetTransport() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.timeoutWorkItem?.cancel()
+            self.timeoutWorkItem = nil
+            self.retryAttempt = 0
+            self.rebuildSessionLocked()
+            if !self.isActiveSession {
+                self.emitState(.disconnected)
+            }
+        }
     }
 
     public func connect(
@@ -62,6 +94,7 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             self.glossary = glossary
             self.isActiveSession = true
             self.retryAttempt = 0
+            self.rebuildSessionLocked()
             self.openConnectionIfNeeded()
         }
     }
@@ -378,7 +411,15 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             let oldTask = webSocketTask
             webSocketTask = nil
             oldTask?.cancel(with: .goingAway, reason: nil)
-            emitState(.disconnected)
+            if pendingRequest != nil && isActiveSession {
+                emitState(.reconnecting)
+                queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self, self.isActiveSession else { return }
+                    self.openConnectionIfNeeded()
+                }
+            } else {
+                emitState(.disconnected)
+            }
 
         case let .error(message):
             timeoutWorkItem?.cancel()
@@ -403,9 +444,17 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             return
         }
 
+        // If idle when socket dropped (e.g. macOS sleep / network transition), stay ready and reopen cleanly on next turn
+        guard pendingRequest != nil else {
+            rebuildSessionLocked()
+            emitState(.disconnected)
+            return
+        }
+
         // If TEXT modality was rejected before setupComplete, switch automatically to AUDIO + outputAudioTranscription
         if closedBeforeSetup && !useAudioFallback {
             useAudioFallback = true
+            rebuildSessionLocked()
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 guard let self, self.isActiveSession else { return }
@@ -414,8 +463,9 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             return
         }
 
-        if pendingRequest != nil && retryAttempt < maxRetries {
+        if retryAttempt < maxRetries {
             retryAttempt += 1
+            rebuildSessionLocked()
             let delay = Double(retryAttempt)
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -423,8 +473,8 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
                 self.openConnectionIfNeeded()
             }
         } else {
-            isActiveSession = false
             pendingRequest = nil
+            rebuildSessionLocked()
             emitState(.error(errorMessage))
             emitActiveError(errorMessage)
         }

@@ -7,6 +7,7 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     public var onPCMChunk: ((Data) -> Void)?
     public var onAudioLevel: ((Float) -> Void)?
     public var onError: ((String) -> Void)?
+    public var onUnexpectedStop: ((String) -> Void)?
 
     private let sampleQueue = DispatchQueue(label: "com.meetinglivetranslator.audio.sample", qos: .userInteractive)
     private var stream: SCStream?
@@ -16,6 +17,7 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
 
     private var silenceGateEnabled: Bool = true
     private var isCapturing: Bool = false
+    private var captureGeneration: UInt64 = 0
 
     private static let preferredMeetingBundleIDs: Set<String> = [
         "com.google.Chrome",
@@ -62,6 +64,8 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     ) async throws {
         await stop()
 
+        captureGeneration &+= 1
+        let generation = captureGeneration
         self.silenceGateEnabled = enableSilenceGate
         self.chunker.reset()
         self.micChunker.reset()
@@ -109,6 +113,10 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
 
         try await newStream.startCapture()
+        guard captureGeneration == generation, isCapturing else {
+            try? await newStream.stopCapture()
+            return
+        }
         self.stream = newStream
 
         if captureMicrophone {
@@ -117,6 +125,7 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     }
 
     public func stop() async {
+        captureGeneration &+= 1
         isCapturing = false
         stopMicrophoneCapture()
 
@@ -193,6 +202,18 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
 extension SystemAudioCapture: SCStreamOutput, SCStreamDelegate {
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard isCapturing else { return }
+        if type == .screen {
+            if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+               let statusRaw = attachments.first?[.status] as? Int,
+               let status = SCFrameStatus(rawValue: statusRaw),
+               status == .stopped {
+                handleUnexpectedStreamStop(
+                    for: stream,
+                    reason: "Luồng thu âm tạm dừng do màn hình khóa hoặc máy sleep."
+                )
+            }
+            return
+        }
         guard type == .audio else { return }
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
 
@@ -212,8 +233,23 @@ extension SystemAudioCapture: SCStreamOutput, SCStreamDelegate {
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        handleUnexpectedStreamStop(for: stream, reason: error.localizedDescription)
+    }
+
+    private func handleUnexpectedStreamStop(for failedStream: SCStream, reason: String) {
+        guard isCapturing || stream === failedStream else { return }
+        captureGeneration &+= 1
+        isCapturing = false
+        if stream === failedStream {
+            stream = nil
+        }
+        stopMicrophoneCapture()
+        chunker.reset()
+        micChunker.reset()
+
         DispatchQueue.main.async { [weak self] in
-            self?.onError?("Luồng thu âm hệ thống đã dừng: \(error.localizedDescription)")
+            self?.onAudioLevel?(0)
+            self?.onUnexpectedStop?(reason)
         }
     }
 }

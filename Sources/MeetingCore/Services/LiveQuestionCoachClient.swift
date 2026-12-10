@@ -35,9 +35,41 @@ public final class LiveQuestionCoachClient: NSObject, URLSessionWebSocketDelegat
 
     public override init() {
         super.init()
-        let config = URLSessionConfiguration.default
+        self.session = makeFreshSession()
+    }
+
+    deinit {
+        session?.invalidateAndCancel()
+    }
+
+    private func makeFreshSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }
+
+    private func rebuildSessionLocked() {
+        let oldTask = webSocketTask
+        webSocketTask = nil
+        isSetupComplete = false
+        completedTurnsInSession = 0
+        oldTask?.cancel(with: .normalClosure, reason: nil)
+        session?.invalidateAndCancel()
+        session = makeFreshSession()
+    }
+
+    public func resetTransport() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.timeoutWorkItem?.cancel()
+            self.timeoutWorkItem = nil
+            self.retryAttempt = 0
+            self.rebuildSessionLocked()
+            if !self.isActiveSession {
+                self.emitState(.disconnected)
+            }
+        }
     }
 
     public func disconnect() {
@@ -343,6 +375,7 @@ public final class LiveQuestionCoachClient: NSObject, URLSessionWebSocketDelegat
 
         if closedBeforeSetup && !useAudioFallback {
             useAudioFallback = true
+            rebuildSessionLocked()
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 guard let self, self.isActiveSession else { return }
@@ -353,6 +386,7 @@ public final class LiveQuestionCoachClient: NSObject, URLSessionWebSocketDelegat
 
         if pendingUserIdea != nil && retryAttempt < maxRetries {
             retryAttempt += 1
+            rebuildSessionLocked()
             let delay = Double(retryAttempt)
             emitState(.reconnecting)
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -365,6 +399,7 @@ public final class LiveQuestionCoachClient: NSObject, URLSessionWebSocketDelegat
             pendingStageSummariesText = nil
             pendingSummaryNotesText = nil
             pendingRecentOriginalLines = nil
+            rebuildSessionLocked()
             emitState(.error(errorMessage))
             emitError(errorMessage)
         }

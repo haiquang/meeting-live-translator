@@ -1,4 +1,4 @@
-# Meeting Live Translator (`v0.1.0`)
+# Meeting Live Translator (`v0.2.0`)
 
 Ứng dụng native macOS (`SwiftUI` + `ScreenCaptureKit` + Gemini Live API) giúp ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh (BlackHole) hay đưa bot vào phòng họp.
 
@@ -27,7 +27,7 @@
 +------------------------------------------------------------------------------+
 ```
 
-## Tính năng nổi bật (`v0.1.0`)
+## Tính năng nổi bật (`v0.2.0`)
 
 - **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn.
 - **Bố cục 4 vùng rõ ràng:**
@@ -37,7 +37,10 @@
   - **Dưới phải — Dịch trực tiếp:** Hiển thị bản dịch nháp tức thời và tự động chuẩn hóa lại khi dứt câu.
 - **Đa ngôn ngữ & 26 chuyên ngành có tìm kiếm:** Hỗ trợ `Tiếng Việt` (mặc định), `English`, `日本語`, `한국어`, `中文`, `Français`, `Deutsch`, `Español` cùng 26 chuyên ngành (mặc định: **Bình thường**, CNTT/Dev, AI/Data, Cloud/Ops, Bảo mật, ERP/SAP, Tài chính/Ngân hàng, Đầu tư, Pháp lý, Y tế/Dược, Logistics, Sản xuất, BĐS...) — đổi trực tiếp ngay khi đang họp.
 - **Công tắc Bật/Tắt dịch trực tiếp:** Khi tắt dịch, ứng dụng tập trung ghi Transcript gốc và tóm tắt (Summary) trực tiếp từ Transcript gốc.
-- **Bền bỉ cho cuộc họp dài & Tự động lưu `.md`:** Tự xoay vòng phiên kết nối để giữ mức tiêu thụ token ổn định suốt nhiều giờ, và tự động lưu biên bản Markdown (`.md`) dưới nền cũng như khi thoát ứng dụng vào `~/Documents/MeetingLiveTranslator/Sessions/`.
+- **Biên bản cuộc họp chuẩn MoM & Xuất A4 Word/PDF:** Tổng hợp biên bản đầy đủ cấu trúc bằng **Gemini 4 Hydrogen** (tự động thử lại & chuyển dự phòng sang **Gemini 3.8 Flash** → **Gemma 4 31B**), hỗ trợ xuất chuẩn khổ **A4** ra **Word (`.docx`)**, **PDF (`.pdf`)** và **Markdown (`.md`)**, kèm chọn lại lịch sử các cuộc họp đã lưu để tạo lại biên bản bất kỳ lúc nào.
+- **8 ngôn ngữ giao diện ứng dụng:** Chuyển đổi tức thì giao diện app giữa `Tiếng Việt`, `English`, `中文 (简体)`, `日本語`, `한국어`, `Français`, `Español`, `Deutsch` hoặc theo ngôn ngữ hệ thống macOS (tách biệt với ngôn ngữ dịch cuộc họp).
+- **Chọn mô hình AI linh hoạt trong Cài đặt:** Lựa chọn trực tiếp model Dịch, Tóm tắt và Biên bản từ danh sách có sẵn (hoặc nhập Custom Model ID).
+- **Bền bỉ cho cuộc họp dài, tự khôi phục sau Sleep & Tự động lưu `.md`:** Tự xoay vòng phiên kết nối, tự động khôi phục thu âm và API sau khi tắt màn hình / ngủ máy, và tự động lưu biên bản Markdown (`.md`) vào `~/Documents/MeetingLiveTranslator/Sessions/`.
 - **Chế độ kép `Full Mode` ↔ `Mini PiP Mode` (`⌘⇧M`):**
   - *Full Mode:* Mặc định không ghim nổi để `Cmd+Tab` thoải mái; có thể chỉnh độ trong suốt nền độc lập (`55%–100%`) mà nút bấm và chữ vẫn sắc nét.
   - *Mini PiP Mode:* Thanh phụ đề nổi gọn nhẹ (`EN` + bản dịch tách bạch), kéo thả tự do phía trên màn hình họp.
@@ -72,7 +75,7 @@ Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên
 
 ## Lịch sử phiên bản
 
-- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
 ## License
 
