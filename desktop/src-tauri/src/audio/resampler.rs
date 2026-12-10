@@ -213,7 +213,8 @@ fn encode_pcm16_frame(samples: &[i16]) -> EmittedFrame {
 
 #[allow(dead_code)]
 pub struct LinearResampler {
-    step: f64,
+    src_rate: f64,
+    dst_rate: f64,
     phase: f64,
     last_sample: f32,
     has_prev: bool,
@@ -222,10 +223,9 @@ pub struct LinearResampler {
 impl LinearResampler {
     #[allow(dead_code)]
     pub fn new(src_rate: u32, dst_rate: u32) -> Self {
-        let s = src_rate.max(8_000) as f64;
-        let d = dst_rate.max(8_000) as f64;
         Self {
-            step: s / d,
+            src_rate: src_rate.max(8_000) as f64,
+            dst_rate: dst_rate.max(8_000) as f64,
             phase: 0.0,
             last_sample: 0.0,
             has_prev: false,
@@ -237,7 +237,7 @@ impl LinearResampler {
         if input.is_empty() {
             return Vec::new();
         }
-        if (self.step - 1.0).abs() < 1e-6 {
+        if (self.src_rate - self.dst_rate).abs() < 1e-6 {
             self.last_sample = input[input.len() - 1];
             self.has_prev = true;
             return input.to_vec();
@@ -247,10 +247,18 @@ impl LinearResampler {
         } else {
             input[0]
         };
-        let mut out = Vec::with_capacity(((input.len() as f64) / self.step) as usize + 2);
-        while self.phase < input.len() as f64 {
-            let idx = self.phase.floor() as isize;
-            let frac = (self.phase - self.phase.floor()) as f32;
+        let input_len = input.len() as f64;
+        let expected_cap = ((input_len * self.dst_rate) / self.src_rate).ceil() as usize + 2;
+        let mut out = Vec::with_capacity(expected_cap);
+        let mut k: u64 = 0;
+        loop {
+            let pos = self.phase + ((k as f64) * self.src_rate) / self.dst_rate;
+            if pos >= input_len {
+                self.phase = pos - input_len;
+                break;
+            }
+            let idx = pos.floor() as isize;
+            let frac = (pos - pos.floor()) as f32;
             let s0 = if idx < 0 { prev } else { input[idx as usize] };
             let s1 = if (idx + 1) >= input.len() as isize {
                 input[input.len() - 1]
@@ -260,9 +268,8 @@ impl LinearResampler {
                 input[(idx + 1) as usize]
             };
             out.push((s0 + (s1 - s0) * frac).clamp(-1.0, 1.0));
-            self.phase += self.step;
+            k += 1;
         }
-        self.phase -= input.len() as f64;
         self.last_sample = input[input.len() - 1];
         self.has_prev = true;
         out
@@ -340,7 +347,7 @@ mod tests {
         let mut up_441 = LinearResampler::new(44_100, 48_000);
         let input_441: Vec<f32> = (0..4410).map(|i| (i as f32 * 0.02).cos() * 0.5).collect();
         let out_441 = up_441.process(&input_441);
-        assert!((out_441.len() as isize - 4800).abs() <= 2);
+        assert_eq!(out_441.len(), 4800);
         assert!(out_441.iter().all(|s| s.is_finite()));
     }
 }
