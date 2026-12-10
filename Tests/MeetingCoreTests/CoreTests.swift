@@ -1248,4 +1248,38 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(GeminiModelCatalog.translateModels.first?.label(in: .vietnamese).contains("Mặc định") == true)
         XCTAssertTrue(GeminiModelCatalog.translateModels.first?.label(in: .english).contains("Default") == true)
     }
+
+    func testEffectiveSummaryDomainFallsBackToGeneralWhenLiveTranslationOff() {
+        let suiteName = "CoreTests.SummaryDomainFallback.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.translationDomainID = "software_it"
+        settings.enableLiveTranslation = true
+        XCTAssertEqual(settings.effectiveSummaryDomainID, "software_it")
+
+        let domainPrompt = GeminiProtocol.buildIntervalNotesPrompt(
+            previousContextLines: [],
+            windowLines: ["We need to verify the release gate before Friday."],
+            timeRangeLabel: "00:00 – 00:30",
+            glossary: "",
+            targetLanguageCode: "vi",
+            translationDomainID: settings.effectiveSummaryDomainID
+        )
+        XCTAssertTrue(domainPrompt.contains("Software Engineering"))
+
+        settings.enableLiveTranslation = false
+        XCTAssertEqual(settings.effectiveSummaryDomainID, TranslationDomain.defaultID)
+
+        let generalPrompt = GeminiProtocol.buildIntervalNotesPrompt(
+            previousContextLines: [],
+            windowLines: ["We need to verify the release gate before Friday."],
+            timeRangeLabel: "00:00 – 00:30",
+            glossary: "",
+            targetLanguageCode: "vi",
+            translationDomainID: settings.effectiveSummaryDomainID
+        )
+        XCTAssertFalse(generalPrompt.contains("Software Engineering"))
+    }
 }

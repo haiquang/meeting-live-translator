@@ -21,10 +21,10 @@ pub fn set_window_mode(window: WebviewWindow, is_mini: bool) -> Result<(), Strin
             .set_always_on_top(true)
             .map_err(|e| format!("Failed to pin Mini bar: {e}"))?;
         window
-            .set_min_size(Some(Size::Logical(LogicalSize::new(380.0, 96.0))))
+            .set_min_size(Some(Size::Logical(LogicalSize::new(500.0, 70.0))))
             .map_err(|e| format!("Failed to set mini min size: {e}"))?;
         window
-            .set_size(Size::Logical(LogicalSize::new(520.0, 120.0)))
+            .set_size(Size::Logical(LogicalSize::new(760.0, 84.0)))
             .map_err(|e| format!("Failed to resize to Mini bar: {e}"))?;
     } else {
         window

@@ -2775,5 +2775,45 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "fr": "Toutes les transcriptions, traductions, notes de résumé et questions suggérées à l'écran seront effacées. Les fichiers d'historique (.md) enregistrés automatiquement ne seront pas supprimés.",
     "es": "Se borrarán todas las transcripciones, traducciones, notas de resumen y preguntas sugeridas en pantalla. Los archivos de historial (.md) guardados automáticamente no se eliminarán.",
     "de": "Alle angezeigten Transkripte, Übersetzungen, Zusammenfassungen und Fragevorschläge werden gelöscht. Automatisch gespeicherte Verlaufsdateien (.md) auf der Festplatte bleiben erhalten."
+  },
+  "Translation": {
+    "zh": "译文",
+    "ja": "翻訳",
+    "ko": "번역",
+    "fr": "Traduction",
+    "es": "Traducción",
+    "de": "Übersetzung"
+  },
+  "Original": {
+    "zh": "原文",
+    "ja": "原文",
+    "ko": "원문",
+    "fr": "Original",
+    "es": "Original",
+    "de": "Original"
+  },
+  "Summary": {
+    "zh": "摘要",
+    "ja": "要約",
+    "ko": "요약",
+    "fr": "Résumé",
+    "es": "Resumen",
+    "de": "Zusammenf."
+  },
+  "No summary notes yet.": {
+    "zh": "暂无摘要笔记。",
+    "ja": "要約メモはまだありません。",
+    "ko": "아직 요약 메모가 없습니다.",
+    "fr": "Aucune note de résumé pour le moment.",
+    "es": "Aún no hay notas de resumen.",
+    "de": "Noch keine Zusammenfassungen."
+  },
+  "Cycle mini background opacity": {
+    "zh": "快速切换迷你栏背景透明度",
+    "ja": "ミニバー背景の不透明度を切り替え",
+    "ko": "미니 바 배경 투명도 빠르게 전환",
+    "fr": "Changer l'opacité du fond Mini",
+    "es": "Cambiar opacidad del fondo Mini",
+    "de": "Mini-Hintergrundtransparenz durchschalten"
   }
 };

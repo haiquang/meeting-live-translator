@@ -405,7 +405,7 @@ export const SettingsModal: React.FC<Props> = ({
               </span>
               <input
                 type="range"
-                min={0.45}
+                min={0.25}
                 max={1}
                 step={0.05}
                 value={settings.miniOpacity}

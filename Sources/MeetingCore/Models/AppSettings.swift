@@ -160,7 +160,7 @@ public final class AppSettings: ObservableObject {
         }
 
         let savedOpacity = defaults.double(forKey: Keys.miniOpacity)
-        self.miniOpacity = savedOpacity >= 0.5 ? savedOpacity : 0.92
+        self.miniOpacity = savedOpacity >= 0.25 ? savedOpacity : 0.92
 
         let savedFullOpacity = defaults.double(forKey: Keys.fullModeOpacity)
         self.fullModeOpacity = savedFullOpacity >= 0.5 ? savedFullOpacity : 1.0
@@ -194,5 +194,9 @@ public final class AppSettings: ObservableObject {
     public var appLanguage: AppLanguage {
         get { AppLanguage.from(code: appLanguageCode) }
         set { appLanguageCode = newValue.rawValue }
+    }
+
+    public var effectiveSummaryDomainID: String {
+        enableLiveTranslation ? translationDomainID : TranslationDomain.defaultID
     }
 }

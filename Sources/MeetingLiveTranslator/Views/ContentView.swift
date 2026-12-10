@@ -433,7 +433,7 @@ struct ContentView: View {
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .foregroundStyle(StudioTheme.inkMuted)
                             }
-                            Slider(value: $settings.miniOpacity, in: 0.55...1.0, step: 0.05)
+                            Slider(value: $settings.miniOpacity, in: 0.25...1.0, step: 0.05)
                         }
                     }
                     .padding(14)

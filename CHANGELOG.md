@@ -2,6 +2,21 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.0] - 2026-12-10
+
+Mở rộng sang **Windows** và **Ubuntu**, thiết kế lại chế độ **Mini** mảnh gọn phân 3 tab (`Dịch`, `Gốc`, `Tóm tắt`), thêm hộp thoại xác nhận khi xóa phiên và tự chuyển tóm tắt về chế độ bình thường khi tắt dịch trực tiếp.
+
+### Tính năng mới
+
+- **Phiên bản Windows và Ubuntu:** Hỗ trợ đầy đủ bộ cài `.exe` / `.msi` (Windows) và `.deb` / `.AppImage` (Ubuntu) với khả năng thu âm cuộc họp trực tiếp không cần cài phần mềm ảo, cùng đầy đủ bộ tính năng dịch chuyên ngành, tóm tắt, gợi ý câu hỏi và xuất biên bản Word/PDF khổ A4.
+- **Chế độ Mini mảnh gọn phân 3 tab:** Thanh phụ đề nổi trải ngang, bỏ khung lồng nhau để nhìn rõ nền cuộc họp phía sau, hỗ trợ chuyển tab `Dịch` / `Gốc` / `Tóm tắt` và chỉnh nhanh độ trong suốt nền xuống tới `25%`.
+
+### Cải tiến & Sửa lỗi
+
+- **Xác nhận trước khi Xóa phiên (Clear):** Hiển thị hộp thoại xác nhận để tránh xóa nhầm nội dung đang hiển thị (vẫn giữ nguyên file `.md` đã tự động lưu trên máy).
+- **Tóm tắt bình thường khi tắt Dịch trực tiếp:** Tự động chuyển sang tóm tắt tổng quát theo lời thoại gốc thay vì áp ngữ cảnh chuyên ngành dịch khi tắt dịch trực tiếp.
+- Chi tiết release notes xem tại [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md).
+
 ## [0.2.0] - 2026-12-10
 
 Bản cập nhật lớn bổ sung tạo Biên bản cuộc họp (MoM) chuẩn A4, chọn lại lịch sử để tạo biên bản, 8 ngôn ngữ giao diện, chọn mô hình AI trong Cài đặt và tự khôi phục kết nối sau khi ngủ máy.

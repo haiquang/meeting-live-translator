@@ -34,7 +34,7 @@ struct MeetingLiveTranslatorApp: App {
                         settings: settings,
                         isMiniMode: $isMiniMode
                     )
-                    .frame(minWidth: 400, minHeight: 125)
+                    .frame(minWidth: 500, minHeight: 70)
                 } else {
                     ContentView(
                         viewModel: viewModel,
@@ -129,21 +129,34 @@ struct WindowAccessor: NSViewRepresentable {
             coordinator.lastAppliedMiniMode = isMiniMode
 
             if isMiniMode {
-                window.minSize = NSSize(width: 400, height: 125)
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.styleMask.insert(.fullSizeContentView)
+                window.standardWindowButton(.closeButton)?.isHidden = true
+                window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+                window.standardWindowButton(.zoomButton)?.isHidden = true
+                window.minSize = NSSize(width: 500, height: 70)
                 let targetFrame: NSRect
-                if let savedMini = coordinator.savedMiniFrame {
+                if let savedMini = coordinator.savedMiniFrame,
+                   savedMini.height <= 130,
+                   savedMini.width >= 500 {
                     targetFrame = savedMini
                 } else {
                     let visible = (window.screen ?? NSScreen.main)?.visibleFrame
                         ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-                    let width: CGFloat = min(560, max(400, visible.width - 80))
-                    let height: CGFloat = 175
+                    let width: CGFloat = min(780, max(520, visible.width - 120))
+                    let height: CGFloat = 84
                     let originX = visible.midX - width / 2
-                    let originY = visible.minY + 36
+                    let originY = visible.minY + 28
                     targetFrame = NSRect(x: originX, y: originY, width: width, height: height)
                 }
                 window.setFrame(targetFrame, display: true, animate: true)
             } else {
+                window.styleMask.remove(.fullSizeContentView)
+                window.titleVisibility = .visible
+                window.standardWindowButton(.closeButton)?.isHidden = false
+                window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+                window.standardWindowButton(.zoomButton)?.isHidden = false
                 window.minSize = NSSize(width: 920, height: 620)
                 if let savedFull = coordinator.savedFullFrame {
                     window.setFrame(savedFull, display: true, animate: true)
@@ -191,14 +204,35 @@ private enum SnapshotRunner {
         )
         render(
             view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true)),
-            size: NSSize(width: 400, height: 155),
-            to: "\(outputDir)/mini-400x155.png"
+            size: NSSize(width: 760, height: 84),
+            to: "\(outputDir)/mini-760x84-translation.png"
         )
         render(
-            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true)),
-            size: NSSize(width: 560, height: 175),
-            to: "\(outputDir)/mini-560x175.png"
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), initialTab: .summary),
+            size: NSSize(width: 540, height: 84),
+            to: "\(outputDir)/mini-540x84-summary.png"
         )
+        settings.miniOpacity = 0.40
+        let miniBrightTest = ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.94), Color(red: 0.85, green: 0.90, blue: 0.96)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 4) {
+                Text("Q4 Rollout Timeline • Budget Signoff • Risk Mitigation")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Color.black.opacity(0.35))
+            }
+            MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true))
+                .frame(width: 740, height: 84)
+        }
+        render(
+            view: miniBrightTest,
+            size: NSSize(width: 760, height: 96),
+            to: "\(outputDir)/mini-transparent-bright-760x84.png"
+        )
+        settings.miniOpacity = 0.92
 
         // Render English, German (longest EU strings), Japanese & Chinese UI snapshots at 920x620
         settings.fullModeOpacity = 1.0

@@ -8,6 +8,7 @@ import { DEFAULT_MINUTES_FALLBACK_MODELS } from '../models/modelCatalog';
 import {
   AppSettings,
   createDefaultSettings,
+  effectiveSummaryDomainID,
   loadSettings,
   saveSettings,
 } from '../models/settings';
@@ -503,7 +504,7 @@ export function useMeetingSession() {
               apiKey: cur.apiKey,
               model: cur.summaryModel,
               targetLanguageCode: cur.targetLanguageCode,
-              translationDomainID: cur.translationDomainID,
+              translationDomainID: effectiveSummaryDomainID(cur),
               stageIndex: nextStageIndex,
               timeRangeLabel: formatTimeRange(stageStart, stageEnd),
               intervalNotesText: slice12.map(
@@ -644,7 +645,7 @@ export function useMeetingSession() {
       apiKey: cur.apiKey.trim(),
       model: cur.summaryModel,
       targetLanguageCode: cur.targetLanguageCode,
-      translationDomainID: cur.translationDomainID,
+      translationDomainID: effectiveSummaryDomainID(cur),
       timeRangeLabel: formatTimeRange(startWindowSec, nowElapsedSec),
       previousContextLines,
       windowLines,
@@ -813,6 +814,7 @@ export function useMeetingSession() {
         } else {
           refinerClientRef.current?.disconnect();
         }
+        summaryClientRef.current?.disconnect();
       }
     },
     [updateSettings]
@@ -831,6 +833,9 @@ export function useMeetingSession() {
           glossary: cur.glossaryContext,
           enableTranslationOutput: cur.enableLiveTranslation,
         });
+        if (cur.enableLiveTranslation) {
+          summaryClientRef.current?.disconnect();
+        }
         if (cur.enableLiveTranslation && cur.enableContextRefiner) {
           refinerClientRef.current?.connect({
             apiKey: cur.apiKey.trim(),

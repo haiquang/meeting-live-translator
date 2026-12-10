@@ -86,3 +86,11 @@ export function saveSettings(settings: AppSettings): void {
     // ignore storage errors
   }
 }
+
+export function effectiveSummaryDomainID(
+  settings: Pick<AppSettings, 'enableLiveTranslation' | 'translationDomainID'>
+): string {
+  return settings.enableLiveTranslation
+    ? settings.translationDomainID
+    : DEFAULT_TRANSLATION_DOMAIN_ID;
+}

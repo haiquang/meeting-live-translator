@@ -140,7 +140,7 @@ struct SettingsView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: $settings.miniOpacity, in: 0.55...1.0, step: 0.05)
+                        Slider(value: $settings.miniOpacity, in: 0.25...1.0, step: 0.05)
                     }
                 }
 

@@ -18,6 +18,7 @@ import {
   TRANSLATION_DOMAINS,
 } from '../models/domains';
 import { LOCALIZATION_CATALOG } from '../models/localizationCatalog';
+import { effectiveSummaryDomainID } from '../models/settings';
 import {
   DEFAULT_MINUTES_MODEL,
   DEFAULT_SUMMARY_MODEL,
@@ -211,6 +212,31 @@ describe('TranslationDomain catalog', () => {
 
     const healthcare = searchTranslationDomains('y tế');
     expect(healthcare.some((d) => d.id === 'medical_healthcare')).toBe(true);
+  });
+
+  it('uses general domain for summary when live translation is disabled', () => {
+    expect(
+      effectiveSummaryDomainID({
+        enableLiveTranslation: true,
+        translationDomainID: 'software_it',
+      })
+    ).toBe('software_it');
+
+    const offDomain = effectiveSummaryDomainID({
+      enableLiveTranslation: false,
+      translationDomainID: 'software_it',
+    });
+    expect(offDomain).toBe(DEFAULT_TRANSLATION_DOMAIN_ID);
+
+    const prompt = buildIntervalNotesPrompt({
+      previousContextLines: [],
+      windowLines: ['We need to verify the release gate before Friday.'],
+      timeRangeLabel: '00:00 – 00:30',
+      glossary: '',
+      targetLanguageCode: 'vi',
+      translationDomainID: offDomain,
+    });
+    expect(prompt).not.toContain('Software Engineering');
   });
 });
 

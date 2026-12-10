@@ -37,13 +37,20 @@ export const App: React.FC = () => {
         elapsedSeconds={s.elapsedSeconds}
         targetLanguageCode={s.settings.targetLanguageCode}
         enableLiveTranslation={s.settings.enableLiveTranslation}
-        miniShowEnglish={s.settings.miniShowEnglish}
+        hideFromScreenShare={s.settings.hideFromScreenShare}
         miniOpacity={s.settings.miniOpacity}
         enTranscripts={s.enTranscripts}
         viTranscripts={s.viTranscripts}
-        onToggleShowEnglish={() =>
-          s.updateSettings({ miniShowEnglish: !s.settings.miniShowEnglish })
+        summaryNotes={s.summaryNotes}
+        stageSummaries={s.stageSummaries}
+        onToggleHideFromScreenShare={() =>
+          s.updateSettings({ hideFromScreenShare: !s.settings.hideFromScreenShare })
         }
+        onCycleOpacity={() => {
+          const cur = s.settings.miniOpacity;
+          const next = cur > 0.75 ? 0.6 : cur > 0.48 ? 0.35 : 0.85;
+          s.updateSettings({ miniOpacity: next });
+        }}
         onStart={() => void s.startCapture()}
         onStop={() => void s.stopCapture()}
         onExpandFull={() => void s.setWindowMode(false)}

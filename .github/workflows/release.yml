@@ -184,6 +184,8 @@ jobs:
           workspaces: desktop/src-tauri
 
       - name: Sync version & build Ubuntu packages
+        env:
+          NO_STRIP: "true"
         run: |
           node -e "
             const fs = require('fs');

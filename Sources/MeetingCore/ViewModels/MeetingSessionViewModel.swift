@@ -366,7 +366,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                     apiKey: key,
                     model: self.settings.summaryModel,
                     targetLanguageCode: newLanguageCode,
-                    translationDomainID: self.settings.translationDomainID,
+                    translationDomainID: self.settings.effectiveSummaryDomainID,
                     glossary: self.settings.glossaryContext
                 )
 
@@ -401,13 +401,23 @@ public final class MeetingSessionViewModel: ObservableObject {
                 )
 
                 self.summaryClient.disconnect()
-                self.summaryClient.connect(
-                    apiKey: key,
-                    model: self.settings.summaryModel,
-                    targetLanguageCode: self.settings.targetLanguageCode,
-                    translationDomainID: newDomainID,
-                    glossary: self.settings.glossaryContext
-                )
+                if self.settings.enableLiveTranslation {
+                    self.summaryClient.connect(
+                        apiKey: key,
+                        model: self.settings.summaryModel,
+                        targetLanguageCode: self.settings.targetLanguageCode,
+                        translationDomainID: newDomainID,
+                        glossary: self.settings.glossaryContext
+                    )
+                } else {
+                    self.summaryClient.connect(
+                        apiKey: key,
+                        model: self.settings.summaryModel,
+                        targetLanguageCode: self.settings.targetLanguageCode,
+                        translationDomainID: TranslationDomain.defaultID,
+                        glossary: self.settings.glossaryContext
+                    )
+                }
 
                 self.refinerClient.disconnect()
                 if self.settings.enableLiveTranslation && self.settings.enableContextRefiner {
@@ -455,6 +465,15 @@ public final class MeetingSessionViewModel: ObservableObject {
                 } else {
                     self.refinerClient.disconnect()
                 }
+
+                self.summaryClient.disconnect()
+                self.summaryClient.connect(
+                    apiKey: key,
+                    model: self.settings.summaryModel,
+                    targetLanguageCode: self.settings.targetLanguageCode,
+                    translationDomainID: self.settings.effectiveSummaryDomainID,
+                    glossary: self.settings.glossaryContext
+                )
             }
             .store(in: &cancellables)
 
@@ -498,7 +517,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                     apiKey: key,
                     model: trimmed,
                     targetLanguageCode: self.settings.targetLanguageCode,
-                    translationDomainID: self.settings.translationDomainID,
+                    translationDomainID: self.settings.effectiveSummaryDomainID,
                     glossary: self.settings.glossaryContext
                 )
 
@@ -577,7 +596,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             apiKey: key,
             model: settings.summaryModel,
             targetLanguageCode: settings.targetLanguageCode,
-            translationDomainID: settings.translationDomainID,
+            translationDomainID: settings.effectiveSummaryDomainID,
             glossary: settings.glossaryContext
         )
 
@@ -873,7 +892,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             apiKey: key,
             model: settings.summaryModel,
             targetLanguageCode: settings.targetLanguageCode,
-            translationDomainID: settings.translationDomainID,
+            translationDomainID: settings.effectiveSummaryDomainID,
             timeRangeLabel: note.timeRangeLabel,
             previousContextLines: payload.previousContextLines,
             windowLines: payload.windowLines,
@@ -1462,7 +1481,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             apiKey: key,
             model: settings.summaryModel,
             targetLanguageCode: settings.targetLanguageCode,
-            translationDomainID: settings.translationDomainID,
+            translationDomainID: settings.effectiveSummaryDomainID,
             stageIndex: stageIndex,
             timeRangeLabel: timeRangeLabel,
             intervalNotesText: intervalNotesText,
