@@ -1,0 +1,178 @@
+import Foundation
+import Combine
+
+public final class AppSettings: ObservableObject {
+    private enum Keys {
+        static let apiKey = "mlt.apiKey"
+        static let targetLanguageCode = "mlt.targetLanguageCode"
+        static let translationDomainID = "mlt.translationDomainID"
+        static let translateModel = "mlt.translateModel"
+        static let summaryModel = "mlt.summaryModel"
+        static let summaryIntervalSeconds = "mlt.summaryIntervalSeconds"
+        static let glossaryContext = "mlt.glossaryContext"
+        static let enableSilenceGate = "mlt.enableSilenceGate"
+        static let captureMicrophone = "mlt.captureMicrophone"
+        static let fullModeAlwaysOnTop = "mlt.fullModeAlwaysOnTop"
+        static let hideFromScreenShare = "mlt.hideFromScreenShare"
+        static let miniShowEnglish = "mlt.miniShowEnglish"
+        static let miniOpacity = "mlt.miniOpacity"
+        static let fullModeOpacity = "mlt.fullModeOpacity"
+        static let enableContextRefiner = "mlt.enableContextRefiner"
+        static let enableLiveTranslation = "mlt.enableLiveTranslation"
+        static let enableAutoSave = "mlt.enableAutoSave"
+        static let autoSaveDirectoryPath = "mlt.autoSaveDirectoryPath"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published public var apiKey: String {
+        didSet { defaults.set(apiKey, forKey: Keys.apiKey) }
+    }
+
+    @Published public var targetLanguageCode: String {
+        didSet { defaults.set(targetLanguageCode, forKey: Keys.targetLanguageCode) }
+    }
+
+    @Published public var translationDomainID: String {
+        didSet { defaults.set(translationDomainID, forKey: Keys.translationDomainID) }
+    }
+
+    @Published public var translateModel: String {
+        didSet { defaults.set(translateModel, forKey: Keys.translateModel) }
+    }
+
+    @Published public var summaryModel: String {
+        didSet { defaults.set(summaryModel, forKey: Keys.summaryModel) }
+    }
+
+    @Published public var summaryIntervalSeconds: Double {
+        didSet { defaults.set(summaryIntervalSeconds, forKey: Keys.summaryIntervalSeconds) }
+    }
+
+    @Published public var glossaryContext: String {
+        didSet { defaults.set(glossaryContext, forKey: Keys.glossaryContext) }
+    }
+
+    @Published public var enableSilenceGate: Bool {
+        didSet { defaults.set(enableSilenceGate, forKey: Keys.enableSilenceGate) }
+    }
+
+    @Published public var captureMicrophone: Bool {
+        didSet { defaults.set(captureMicrophone, forKey: Keys.captureMicrophone) }
+    }
+
+    @Published public var fullModeAlwaysOnTop: Bool {
+        didSet { defaults.set(fullModeAlwaysOnTop, forKey: Keys.fullModeAlwaysOnTop) }
+    }
+
+    @Published public var hideFromScreenShare: Bool {
+        didSet { defaults.set(hideFromScreenShare, forKey: Keys.hideFromScreenShare) }
+    }
+
+    @Published public var miniShowEnglish: Bool {
+        didSet { defaults.set(miniShowEnglish, forKey: Keys.miniShowEnglish) }
+    }
+
+    @Published public var miniOpacity: Double {
+        didSet { defaults.set(miniOpacity, forKey: Keys.miniOpacity) }
+    }
+
+    @Published public var fullModeOpacity: Double {
+        didSet { defaults.set(fullModeOpacity, forKey: Keys.fullModeOpacity) }
+    }
+
+    @Published public var enableContextRefiner: Bool {
+        didSet { defaults.set(enableContextRefiner, forKey: Keys.enableContextRefiner) }
+    }
+
+    @Published public var enableLiveTranslation: Bool {
+        didSet { defaults.set(enableLiveTranslation, forKey: Keys.enableLiveTranslation) }
+    }
+
+    @Published public var enableAutoSave: Bool {
+        didSet { defaults.set(enableAutoSave, forKey: Keys.enableAutoSave) }
+    }
+
+    @Published public var autoSaveDirectoryPath: String {
+        didSet { defaults.set(autoSaveDirectoryPath, forKey: Keys.autoSaveDirectoryPath) }
+    }
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+
+        let storedKey = defaults.string(forKey: Keys.apiKey) ?? ""
+        if storedKey.isEmpty, let envKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !envKey.isEmpty {
+            self.apiKey = envKey
+        } else {
+            self.apiKey = storedKey
+        }
+
+        self.targetLanguageCode = defaults.string(forKey: Keys.targetLanguageCode) ?? "vi"
+        let storedDomainID = defaults.string(forKey: Keys.translationDomainID)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.translationDomainID = storedDomainID.isEmpty ? TranslationDomain.defaultID : storedDomainID
+        self.translateModel = defaults.string(forKey: Keys.translateModel) ?? "models/gemini-4-live-translate"
+        self.summaryModel = defaults.string(forKey: Keys.summaryModel) ?? "models/gemini-4-live"
+
+        let savedInterval = defaults.double(forKey: Keys.summaryIntervalSeconds)
+        self.summaryIntervalSeconds = savedInterval > 0 ? savedInterval : 30.0
+
+        self.glossaryContext = defaults.string(forKey: Keys.glossaryContext) ?? ""
+
+        if defaults.object(forKey: Keys.enableSilenceGate) == nil {
+            self.enableSilenceGate = true
+        } else {
+            self.enableSilenceGate = defaults.bool(forKey: Keys.enableSilenceGate)
+        }
+
+        self.captureMicrophone = defaults.bool(forKey: Keys.captureMicrophone)
+
+        if defaults.object(forKey: Keys.fullModeAlwaysOnTop) == nil {
+            self.fullModeAlwaysOnTop = false
+        } else {
+            self.fullModeAlwaysOnTop = defaults.bool(forKey: Keys.fullModeAlwaysOnTop)
+        }
+
+        if defaults.object(forKey: Keys.hideFromScreenShare) == nil {
+            self.hideFromScreenShare = true
+        } else {
+            self.hideFromScreenShare = defaults.bool(forKey: Keys.hideFromScreenShare)
+        }
+
+        if defaults.object(forKey: Keys.miniShowEnglish) == nil {
+            self.miniShowEnglish = true
+        } else {
+            self.miniShowEnglish = defaults.bool(forKey: Keys.miniShowEnglish)
+        }
+
+        let savedOpacity = defaults.double(forKey: Keys.miniOpacity)
+        self.miniOpacity = savedOpacity >= 0.5 ? savedOpacity : 0.92
+
+        let savedFullOpacity = defaults.double(forKey: Keys.fullModeOpacity)
+        self.fullModeOpacity = savedFullOpacity >= 0.5 ? savedFullOpacity : 1.0
+
+        if defaults.object(forKey: Keys.enableContextRefiner) == nil {
+            self.enableContextRefiner = true
+        } else {
+            self.enableContextRefiner = defaults.bool(forKey: Keys.enableContextRefiner)
+        }
+
+        if defaults.object(forKey: Keys.enableLiveTranslation) == nil {
+            self.enableLiveTranslation = true
+        } else {
+            self.enableLiveTranslation = defaults.bool(forKey: Keys.enableLiveTranslation)
+        }
+
+        if defaults.object(forKey: Keys.enableAutoSave) == nil {
+            self.enableAutoSave = true
+        } else {
+            self.enableAutoSave = defaults.bool(forKey: Keys.enableAutoSave)
+        }
+
+        let storedAutoSaveDir = defaults.string(forKey: Keys.autoSaveDirectoryPath)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.autoSaveDirectoryPath = storedAutoSaveDir.isEmpty ? MeetingAutoSaveStore.defaultDirectoryPath : storedAutoSaveDir
+    }
+
+    public var trimmedAPIKey: String {
+        apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

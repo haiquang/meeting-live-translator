@@ -1,0 +1,244 @@
+import SwiftUI
+import AppKit
+import MeetingCore
+
+@main
+struct MeetingLiveTranslatorApp: App {
+    @StateObject private var settings: AppSettings
+    @StateObject private var viewModel: MeetingSessionViewModel
+    @State private var isMiniMode: Bool = false
+
+    init() {
+        #if DEBUG
+        if let flagIdx = CommandLine.arguments.firstIndex(of: "--snapshot"),
+           flagIdx + 1 < CommandLine.arguments.count {
+            let outputDir = CommandLine.arguments[flagIdx + 1]
+            MainActor.assumeIsolated {
+                SnapshotRunner.run(outputDir: outputDir)
+            }
+            exit(0)
+        }
+        #endif
+
+        let appSettings = AppSettings()
+        _settings = StateObject(wrappedValue: appSettings)
+        _viewModel = StateObject(wrappedValue: MeetingSessionViewModel(settings: appSettings))
+    }
+
+    var body: some Scene {
+        WindowGroup("Meeting Live Translator") {
+            Group {
+                if isMiniMode {
+                    MiniSubtitleView(
+                        viewModel: viewModel,
+                        settings: settings,
+                        isMiniMode: $isMiniMode
+                    )
+                    .frame(minWidth: 400, minHeight: 125)
+                } else {
+                    ContentView(
+                        viewModel: viewModel,
+                        settings: settings,
+                        isMiniMode: $isMiniMode
+                    )
+                    .frame(minWidth: 920, minHeight: 620)
+                }
+            }
+            .preferredColorScheme(.dark)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                viewModel.flushAutoSaveOnTerminate()
+            }
+            .background(
+                WindowAccessor(
+                    isMiniMode: isMiniMode,
+                    fullModeAlwaysOnTop: settings.fullModeAlwaysOnTop,
+                    hideFromScreenShare: settings.hideFromScreenShare,
+                    fullModeOpacity: settings.fullModeOpacity,
+                    miniOpacity: settings.miniOpacity
+                )
+            )
+        }
+        .defaultSize(width: 1120, height: 740)
+        .commands {
+            CommandMenu("Chế độ hiển thị") {
+                Button("Chuyển Full / Mini Subtitle") {
+                    isMiniMode.toggle()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
+        }
+    }
+}
+
+struct WindowAccessor: NSViewRepresentable {
+    let isMiniMode: Bool
+    let fullModeAlwaysOnTop: Bool
+    let hideFromScreenShare: Bool
+    let fullModeOpacity: Double
+    let miniOpacity: Double
+
+    final class Coordinator {
+        var lastAppliedMiniMode: Bool?
+        var savedFullFrame: NSRect?
+        var savedMiniFrame: NSRect?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            applyWindowState(for: view.window, coordinator: context.coordinator)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            applyWindowState(for: nsView.window, coordinator: context.coordinator)
+        }
+    }
+
+    private func applyWindowState(for window: NSWindow?, coordinator: Coordinator) {
+        guard let window else { return }
+
+        window.appearance = NSAppearance(named: .darkAqua)
+
+        let bgAlpha = isMiniMode ? miniOpacity : fullModeOpacity
+        let isTransparent = bgAlpha < 0.99
+        window.isOpaque = !isTransparent
+        window.titlebarAppearsTransparent = isTransparent
+        window.backgroundColor = isTransparent
+            ? .clear
+            : NSColor(red: 0.059, green: 0.067, blue: 0.082, alpha: 1.0)
+        // Always keep window.alphaValue = 1.0 so buttons, labels, and text stay 100% crisp!
+        window.alphaValue = 1.0
+
+        let modeChanged = coordinator.lastAppliedMiniMode != isMiniMode
+
+        if modeChanged {
+            if let previousMode = coordinator.lastAppliedMiniMode {
+                if previousMode {
+                    coordinator.savedMiniFrame = window.frame
+                } else {
+                    coordinator.savedFullFrame = window.frame
+                }
+            }
+            coordinator.lastAppliedMiniMode = isMiniMode
+
+            if isMiniMode {
+                window.minSize = NSSize(width: 400, height: 125)
+                let targetFrame: NSRect
+                if let savedMini = coordinator.savedMiniFrame {
+                    targetFrame = savedMini
+                } else {
+                    let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+                        ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+                    let width: CGFloat = min(560, max(400, visible.width - 80))
+                    let height: CGFloat = 175
+                    let originX = visible.midX - width / 2
+                    let originY = visible.minY + 36
+                    targetFrame = NSRect(x: originX, y: originY, width: width, height: height)
+                }
+                window.setFrame(targetFrame, display: true, animate: true)
+            } else {
+                window.minSize = NSSize(width: 920, height: 620)
+                if let savedFull = coordinator.savedFullFrame {
+                    window.setFrame(savedFull, display: true, animate: true)
+                }
+            }
+        }
+
+        window.sharingType = hideFromScreenShare ? .none : .readOnly
+
+        if isMiniMode {
+            window.level = .floating
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.isMovableByWindowBackground = true
+        } else {
+            window.level = fullModeAlwaysOnTop ? .floating : .normal
+            window.collectionBehavior = fullModeAlwaysOnTop ? [.fullScreenAuxiliary] : []
+            window.isMovableByWindowBackground = false
+        }
+    }
+}
+
+#if DEBUG
+@MainActor
+private enum SnapshotRunner {
+    static func run(outputDir: String) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let suiteName = "Snapshot.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.apiKey = "AIza-sample-key"
+        let vm = MeetingSessionViewModel(settings: settings)
+        vm.loadSamplePreviewData()
+
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
+
+        render(
+            view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false)),
+            size: NSSize(width: 920, height: 620),
+            to: "\(outputDir)/full-920x620.png"
+        )
+        render(
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true)),
+            size: NSSize(width: 400, height: 155),
+            to: "\(outputDir)/mini-400x155.png"
+        )
+        render(
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true)),
+            size: NSSize(width: 560, height: 175),
+            to: "\(outputDir)/mini-560x175.png"
+        )
+
+        // Render transparent Full Mode (65% background) over a simulated bright meeting slide
+        settings.fullModeOpacity = 0.65
+        let brightBackdropTest = ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.94), Color(red: 0.85, green: 0.90, blue: 0.96)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 12) {
+                Text("Q4 Architecture Review — Slide Deck")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(Color.black.opacity(0.25))
+                Text("Payment Gateway • Latency Benchmarks • Mobile Milestones")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Color.black.opacity(0.20))
+            }
+            ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false))
+        }
+        render(
+            view: brightBackdropTest,
+            size: NSSize(width: 920, height: 620),
+            to: "\(outputDir)/full-transparent-920x620.png"
+        )
+    }
+
+    private static func render<V: View>(view: V, size: NSSize, to path: String) {
+        let hostingView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        hostingView.frame = NSRect(origin: .zero, size: size)
+        hostingView.appearance = NSAppearance(named: .darkAqua)
+        hostingView.layoutSubtreeIfNeeded()
+
+        guard let rep = hostingView.bitmapImageRepForCachingDisplay(in: hostingView.bounds) else {
+            return
+        }
+        hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            return
+        }
+        try? pngData.write(to: URL(fileURLWithPath: path))
+    }
+}
+#endif

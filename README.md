@@ -1,0 +1,79 @@
+# Meeting Live Translator (`v0.1.0`)
+
+Ứng dụng native macOS (`SwiftUI` + `ScreenCaptureKit` + Gemini Live API) giúp ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh (BlackHole) hay đưa bot vào phòng họp.
+
+## Kiến trúc 100% Free Tier (Google AI Studio)
+
+```text
++------------------------------------------------------------------------------+
+| macOS Audio (ScreenCaptureKit: System / App + Optional Mic)                  |
+|   -> Resample 16kHz Mono PCM16 + Silence Gate (300ms pre-roll, 2s hangover)  |
++--------------------------------------+---------------------------------------+
+                                       |
+                                       v
++------------------------------------------------------------------------------+
+| Live Stream: gemini-4-live-translate (20K TPM, Unlimited RPD)                |
+|   - inputAudioTranscription  -> Transcript gốc (dưới trái)                   |
+|   - outputAudioTranscription -> Bản dịch nháp trực tiếp (dưới phải, bật/tắt) |
+|   - Bộ đệm âm thanh 3 giây khi goAway để tránh hụt từ lúc nối lại phiên      |
++--------------------------------------+---------------------------------------+
+                                       |
+                                       v
++------------------------------------------------------------------------------+
+| Context Pipelines: gemini-4-live (65K TPM, Unlimited RPD, xoay vòng phiên)   |
+|   1. Dual-Pass Refiner -> Chuẩn hóa bản dịch theo ngữ cảnh & chuyên ngành    |
+|   2. Interval & Stage Summary -> Ghi chú mỗi ~30s (±5–10s) & Tổng kết chặng  |
+|   3. Spoken Question Coach -> Gợi ý câu hỏi văn nói bằng ngôn ngữ cuộc họp   |
++------------------------------------------------------------------------------+
+```
+
+## Tính năng nổi bật (`v0.1.0`)
+
+- **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn.
+- **Bố cục 4 vùng rõ ràng:**
+  - **Trên trái — Gợi ý câu hỏi:** Nhập ý muốn hỏi bằng tiếng Việt (hoặc ngôn ngữ bạn quen), AI dựa vào tổng kết chặng, ghi chú gần nhất và transcript gốc để tạo 1–2 câu hỏi văn nói đúng ngôn ngữ đang họp.
+  - **Trên phải — Ghi chú ý chính & Tổng kết chặng:** Tự động note 2–4 ý chính mỗi ~30 giây (tự nới `±5–10s` khi người nói chưa hết câu), kèm **Tổng kết chặng** định kỳ cho cuộc họp dài nhiều giờ.
+  - **Dưới trái — Transcript gốc (`AUTO`):** Theo dõi liên tục lời thoại gốc theo thời gian thực.
+  - **Dưới phải — Dịch trực tiếp:** Hiển thị bản dịch nháp tức thời và tự động chuẩn hóa lại khi dứt câu.
+- **Đa ngôn ngữ & 26 chuyên ngành có tìm kiếm:** Hỗ trợ `Tiếng Việt` (mặc định), `English`, `日本語`, `한국어`, `中文`, `Français`, `Deutsch`, `Español` cùng 26 chuyên ngành (mặc định: **Bình thường**, CNTT/Dev, AI/Data, Cloud/Ops, Bảo mật, ERP/SAP, Tài chính/Ngân hàng, Đầu tư, Pháp lý, Y tế/Dược, Logistics, Sản xuất, BĐS...) — đổi trực tiếp ngay khi đang họp.
+- **Công tắc Bật/Tắt dịch trực tiếp:** Khi tắt dịch, ứng dụng tập trung ghi Transcript gốc và tóm tắt (Summary) trực tiếp từ Transcript gốc.
+- **Bền bỉ cho cuộc họp dài & Tự động lưu `.md`:** Tự xoay vòng phiên kết nối để giữ mức tiêu thụ token ổn định suốt nhiều giờ, và tự động lưu biên bản Markdown (`.md`) dưới nền cũng như khi thoát ứng dụng vào `~/Documents/MeetingLiveTranslator/Sessions/`.
+- **Chế độ kép `Full Mode` ↔ `Mini PiP Mode` (`⌘⇧M`):**
+  - *Full Mode:* Mặc định không ghim nổi để `Cmd+Tab` thoải mái; có thể chỉnh độ trong suốt nền độc lập (`55%–100%`) mà nút bấm và chữ vẫn sắc nét.
+  - *Mini PiP Mode:* Thanh phụ đề nổi gọn nhẹ (`EN` + bản dịch tách bạch), kéo thả tự do phía trên màn hình họp.
+- **Ẩn khỏi chia sẻ màn hình & Glossary:** Tàng hình cửa sổ khi share screen trên Meet/Zoom, và hỗ trợ bảng thuật ngữ Glossary riêng cho từng cuộc họp.
+
+## Yêu cầu & Cách build / chạy
+
+- macOS `14.0` trở lên (Apple Silicon / Intel), Swift `5.10+` / Xcode.
+
+```bash
+cd ~/Works/meeting-live-translator
+./scripts/build-app.sh
+```
+
+Lệnh trên sẽ build bản release, đóng gói `build/MeetingLiveTranslator.app`, ký ad-hoc, reset quyền ScreenCapture cũ để tránh lệch chữ ký và tự động mở app.
+
+Hoặc chạy bộ kiểm thử đơn vị:
+
+```bash
+swift test
+```
+
+## Cấp quyền lần đầu trên macOS
+
+1. Mở app và nhấn **Cài đặt (⚙️)** để nhập **Gemini API Key** từ [Google AI Studio](https://aistudio.google.com/apikey) (hoặc đặt biến môi trường `GEMINI_API_KEY`).
+2. Khi nhấn **Bắt đầu**, macOS sẽ hỏi quyền **Screen & System Audio Recording** cho `MeetingLiveTranslator`. Hãy bật quyền trong **System Settings → Privacy & Security → Screen & System Audio Recording** và mở lại app nếu macOS yêu cầu.
+3. Khuyến nghị dùng tai nghe để tránh tiếng vọng. Nếu dùng tai nghe Bluetooth (AirPods), nên tắt nút **Mic** để giữ chất lượng âm thanh nghe trong hơn (chỉ bật **Mic** khi muốn ghi thêm giọng bạn).
+
+## Lưu ý quyền riêng tư (Free Tier)
+
+Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên có thể được Google sử dụng để cải thiện mô hình. Ứng dụng không tự lưu file ghi âm thanh xuống ổ cứng; khi bật **Auto-save**, chỉ biên bản chữ (`.md`) được lưu cục bộ trên máy của bạn.
+
+## Lịch sử phiên bản
+
+- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+
+## License
+
+Dự án được phát hành theo giấy phép **GNU General Public License v3.0 (GPLv3)** — xem chi tiết trong [LICENSE](LICENSE).
