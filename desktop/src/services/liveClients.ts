@@ -347,6 +347,7 @@ export class LiveSummaryClient {
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
     this.isActiveSession = true;
+    this.retryAttempt = 0;
     this.activeRequestIsStage = false;
     this.pendingRequest = {
       kind: 'interval',
@@ -373,6 +374,7 @@ export class LiveSummaryClient {
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
     this.isActiveSession = true;
+    this.retryAttempt = 0;
     this.activeRequestIsStage = true;
     this.pendingRequest = {
       kind: 'stage',
@@ -389,6 +391,12 @@ export class LiveSummaryClient {
     }
     if (this.ws && this.isSetupComplete && this.ws.readyState === WebSocket.OPEN) {
       this.sendPendingRequest(this.ws);
+    } else if (
+      this.ws &&
+      !this.isSetupComplete &&
+      (this.ws.readyState === 0 || this.ws.readyState === 1)
+    ) {
+      // Handshake in progress: setupComplete will flush this.pendingRequest
     } else {
       this.openSocket();
     }
@@ -457,7 +465,9 @@ export class LiveSummaryClient {
           }
           break;
         case 'serverContent': {
-          const piece = parsed.modelText ?? parsed.outputText;
+          const piece =
+            (parsed.modelText && parsed.modelText.length > 0 ? parsed.modelText : undefined) ??
+            parsed.outputText;
           if (piece) {
             this.currentBuffer += piece;
             if (!this.activeRequestIsStage) {
@@ -501,20 +511,32 @@ export class LiveSummaryClient {
     };
 
     socket.onerror = () => {
-      if (this.ws !== socket) return;
-      if (this.pendingRequest) {
-        this.handleError('Summary WebSocket connection error');
-      } else {
-        this.closeSocket();
-      }
+      // Wait for socket.onclose to inspect close code & fallback state
     };
 
     socket.onclose = (ev) => {
       if (this.ws !== socket) return;
+      const closedBeforeSetup = !this.isSetupComplete;
       const hadPending = this.pendingRequest !== null;
       this.closeSocket();
-      if (hadPending && this.isActiveSession) {
+      if (!this.isActiveSession) {
+        this.onStateChange?.({ kind: 'disconnected' });
+        return;
+      }
+      if (closedBeforeSetup && !this.useAudioFallback) {
+        this.useAudioFallback = true;
+        this.onStateChange?.({ kind: 'reconnecting' });
+        setTimeout(() => {
+          if (this.isActiveSession) {
+            this.openSocket();
+          }
+        }, 250);
+        return;
+      }
+      if (hadPending) {
         this.handleError(ev.reason || `Summary WebSocket closed (${ev.code})`);
+      } else {
+        this.onStateChange?.({ kind: 'disconnected' });
       }
     };
   }
@@ -726,7 +748,9 @@ export class LiveTranslationRefinerClient {
           this.processNextIfIdle();
           break;
         case 'serverContent': {
-          const piece = parsed.modelText ?? parsed.outputText;
+          const piece =
+            (parsed.modelText && parsed.modelText.length > 0 ? parsed.modelText : undefined) ??
+            parsed.outputText;
           if (piece) this.currentBuffer += piece;
           if (parsed.turnComplete) {
             this.clearTimeoutTimer();
@@ -769,12 +793,23 @@ export class LiveTranslationRefinerClient {
     };
 
     socket.onerror = () => {
-      if (this.ws !== socket) return;
-      this.handleDrop();
+      // Wait for socket.onclose so closedBeforeSetup triggers AUDIO fallback cleanly
     };
 
     socket.onclose = () => {
       if (this.ws !== socket) return;
+      const closedBeforeSetup = !this.isSetupComplete;
+      if (closedBeforeSetup && !this.useAudioFallback && this.shouldStayConnected) {
+        this.closeSocket();
+        this.useAudioFallback = true;
+        this.onStateChange?.({ kind: 'reconnecting' });
+        setTimeout(() => {
+          if (this.shouldStayConnected) {
+            this.openSocket();
+          }
+        }, 250);
+        return;
+      }
       this.handleDrop();
     };
   }
@@ -801,6 +836,9 @@ export class LiveTranslationRefinerClient {
     if (this.activeRequest || this.pendingQueue.length === 0 || !this.shouldStayConnected) return;
     if (this.completedTurnsInSession >= this.maxTurnsPerSession) {
       this.closeSocket();
+    }
+    if (this.ws && !this.isSetupComplete && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
+      return;
     }
     if (!this.ws || !this.isSetupComplete || this.ws.readyState !== WebSocket.OPEN) {
       this.openSocket();
@@ -852,12 +890,20 @@ export class LiveQuestionCoachClient {
   private glossary = '';
 
   private pendingPrompt: string | null = null;
+  private lastRequestParams: {
+    userIdea: string;
+    stageSummariesText: string[];
+    summaryNotesText: string[];
+    recentOriginalLines: string[];
+    glossary: string;
+  } | null = null;
   private currentBuffer = '';
   private timeoutId: ReturnType<typeof setTimeout> | null = null;
 
   disconnect(): void {
     this.clearTimeoutTimer();
     this.pendingPrompt = null;
+    this.lastRequestParams = null;
     this.currentBuffer = '';
     this.closeSocket();
   }
@@ -881,12 +927,19 @@ export class LiveQuestionCoachClient {
     this.model = params.model;
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
+    this.lastRequestParams = {
+      userIdea: params.userIdea,
+      stageSummariesText: params.stageSummariesText,
+      summaryNotesText: params.summaryNotesText,
+      recentOriginalLines: params.recentOriginalLines,
+      glossary: params.glossary,
+    };
     this.pendingPrompt = buildSpokenQuestionPrompt({
       userIdea: params.userIdea,
       summaryNotesText: params.summaryNotesText,
       recentOriginalLines: params.recentOriginalLines,
       glossary: params.glossary,
-      translationDomainID: params.translationDomainID,
+      translationDomainID: this.translationDomainID,
       plainSpokenStyle: this.useAudioFallback,
       stageSummariesText: params.stageSummariesText,
     });
@@ -958,7 +1011,9 @@ export class LiveQuestionCoachClient {
           this.sendPending(socket);
           break;
         case 'serverContent': {
-          const piece = parsed.modelText ?? parsed.outputText;
+          const piece =
+            (parsed.modelText && parsed.modelText.length > 0 ? parsed.modelText : undefined) ??
+            parsed.outputText;
           if (piece) {
             this.currentBuffer += piece;
             this.onDelta?.(this.currentBuffer.trim());
@@ -968,6 +1023,7 @@ export class LiveQuestionCoachClient {
             const finalText = this.currentBuffer.trim();
             this.currentBuffer = '';
             this.pendingPrompt = null;
+            this.lastRequestParams = null;
             this.completedTurnsInSession += 1;
             this.onComplete?.(finalText);
           }
@@ -985,19 +1041,48 @@ export class LiveQuestionCoachClient {
     };
 
     socket.onerror = () => {
+      // Wait for socket.onclose so closedBeforeSetup triggers AUDIO fallback cleanly
+    };
+
+    socket.onclose = (ev) => {
       if (this.ws !== socket) return;
-      if (this.pendingPrompt) this.fail('Question Coach WebSocket error');
+      const closedBeforeSetup = !this.isSetupComplete;
+      this.closeSocket();
+      if (closedBeforeSetup && !this.useAudioFallback && this.lastRequestParams) {
+        this.useAudioFallback = true;
+        setTimeout(() => {
+          if (this.lastRequestParams) {
+            this.openSocket();
+          }
+        }, 200);
+        return;
+      }
+      if (this.lastRequestParams) {
+        this.fail(ev.reason || `Question Coach WebSocket closed (${ev.code})`);
+      }
     };
   }
 
   private sendPending(socket: WebSocket): void {
-    if (!this.pendingPrompt) return;
+    const prompt = this.lastRequestParams
+      ? buildSpokenQuestionPrompt({
+          userIdea: this.lastRequestParams.userIdea,
+          summaryNotesText: this.lastRequestParams.summaryNotesText,
+          recentOriginalLines: this.lastRequestParams.recentOriginalLines,
+          glossary: this.lastRequestParams.glossary,
+          translationDomainID: this.translationDomainID,
+          plainSpokenStyle: this.useAudioFallback,
+          stageSummariesText: this.lastRequestParams.stageSummariesText,
+        })
+      : this.pendingPrompt;
+    if (!prompt) return;
+    this.pendingPrompt = prompt;
     this.clearTimeoutTimer();
     this.timeoutId = setTimeout(() => {
       this.fail('Question Coach request timed out');
     }, 25_000);
     try {
-      socket.send(buildClientTextTurnJSON(this.pendingPrompt));
+      socket.send(buildClientTextTurnJSON(prompt));
     } catch (err) {
       this.fail(err instanceof Error ? err.message : 'Failed to send question');
     }
@@ -1006,6 +1091,7 @@ export class LiveQuestionCoachClient {
   private fail(message: string): void {
     this.clearTimeoutTimer();
     this.pendingPrompt = null;
+    this.lastRequestParams = null;
     this.currentBuffer = '';
     this.closeSocket();
     this.onError?.(message);

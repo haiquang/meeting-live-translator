@@ -1,4 +1,4 @@
-# Meeting Live Translator (`v0.3.1`)
+# Meeting Live Translator (`v0.3.2`)
 
 Ứng dụng desktop đa nền tảng cho **macOS** (`SwiftUI` + `ScreenCaptureKit`), **Windows** (`Tauri v2` + WASAPI Loopback) và **Ubuntu / Linux** (`Tauri v2` + PipeWire / PulseAudio Monitor) sử dụng Gemini Live API để ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh ảo hay đưa bot vào phòng họp.
 
@@ -27,7 +27,7 @@
 +------------------------------------------------------------------------------+
 ```
 
-## Tính năng nổi bật (`v0.3.1`)
+## Tính năng nổi bật (`v0.3.2`)
 
 - **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn.
 - **Bố cục 4 vùng rõ ràng:**
@@ -99,7 +99,7 @@ Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên
 
 ## Lịch sử phiên bản
 
-- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
 ## Code Signing Policy
 

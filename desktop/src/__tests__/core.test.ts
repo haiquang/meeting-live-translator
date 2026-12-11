@@ -46,7 +46,12 @@ import {
   parseGenerateContentResponse,
   parseServerMessage,
 } from '../services/geminiProtocol';
-import { ReconnectAudioBuffer } from '../services/liveClients';
+import {
+  LiveQuestionCoachClient,
+  LiveSummaryClient,
+  LiveTranslationRefinerClient,
+  ReconnectAudioBuffer,
+} from '../services/liveClients';
 import { exportDOCX, exportPDF } from '../services/minutesExporter';
 
 describe('geminiProtocol', () => {
@@ -448,5 +453,149 @@ describe('DOCX & PDF A4 Exporters', () => {
     expect(bytes.length).toBeGreaterThan(1500);
     const header = new TextDecoder().decode(bytes.slice(0, 8));
     expect(header.startsWith('%PDF-')).toBe(true);
+  });
+});
+
+describe('LiveSummaryClient, Refiner & QuestionCoach AUDIO modality fallback', () => {
+  class MockWebSocket {
+    static OPEN = 1;
+    static instances: MockWebSocket[] = [];
+    readyState = 1;
+    sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+
+    constructor(public url: string) {
+      MockWebSocket.instances.push(this);
+      queueMicrotask(() => {
+        this.onopen?.();
+      });
+    }
+
+    send(data: string): void {
+      this.sent.push(data);
+      const parsed = JSON.parse(data) as {
+        setup?: { generationConfig?: { responseModalities?: string[] } };
+        clientContent?: unknown;
+      };
+      if (parsed.setup) {
+        const mod = parsed.setup.generationConfig?.responseModalities?.[0];
+        if (mod === 'TEXT') {
+          queueMicrotask(() => {
+            this.onerror?.();
+            this.onclose?.({ code: 1007, reason: 'TEXT modality not supported' });
+          });
+        } else {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+          });
+        }
+      } else if (parsed.clientContent) {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              serverContent: {
+                outputTranscription: { text: '- Kết quả Audio Fallback thành công' },
+                turnComplete: true,
+              },
+            }),
+          });
+        });
+      }
+    }
+
+    close(_code?: number): void {
+      this.readyState = 3;
+    }
+  }
+
+  it('LiveSummaryClient falls back from TEXT to AUDIO on 1007 close before setupComplete', async () => {
+    const origWS = globalThis.WebSocket;
+    MockWebSocket.instances = [];
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
+    try {
+      const client = new LiveSummaryClient();
+      const result = await new Promise<string>((resolve, reject) => {
+        client.onSummaryComplete = resolve;
+        client.onSummaryError = (m) => reject(new Error(m));
+        client.requestIntervalSummary({
+          apiKey: 'test-key',
+          model: 'models/gemini-4-live',
+          timeRangeLabel: '00:00 – 00:30',
+          previousContextLines: [],
+          windowLines: ['Confirm rollout plan'],
+          glossary: '',
+        });
+      });
+
+      expect(result).toContain('Kết quả Audio Fallback thành công');
+      expect(MockWebSocket.instances).toHaveLength(2);
+      const secondSetup = JSON.parse(MockWebSocket.instances[1].sent[0]);
+      expect(secondSetup.setup.generationConfig.responseModalities).toEqual(['AUDIO']);
+      expect(secondSetup.setup.outputAudioTranscription).toEqual({});
+      client.disconnect();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
+  });
+
+  it('LiveTranslationRefinerClient falls back from TEXT to AUDIO on 1007 close before setupComplete', async () => {
+    const origWS = globalThis.WebSocket;
+    MockWebSocket.instances = [];
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
+    try {
+      const client = new LiveTranslationRefinerClient();
+      const refined = await new Promise<{ id: string; text: string }>((resolve) => {
+        client.onRefinedTranslation = (id, text) => resolve({ id, text });
+        client.connect({
+          apiKey: 'test-key',
+          model: 'models/gemini-4-live',
+          glossary: '',
+        });
+        client.enqueue({
+          viEntryID: 'vi-1',
+          sentence: 'Let us confirm the cutover date.',
+          recentOriginal: [],
+          summaryBullets: [],
+        });
+      });
+
+      expect(refined.id).toBe('vi-1');
+      expect(refined.text).toContain('Kết quả Audio Fallback thành công');
+      expect(MockWebSocket.instances).toHaveLength(2);
+      client.disconnect();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
+  });
+
+  it('LiveQuestionCoachClient falls back from TEXT to AUDIO on 1007 close before setupComplete', async () => {
+    const origWS = globalThis.WebSocket;
+    MockWebSocket.instances = [];
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
+    try {
+      const client = new LiveQuestionCoachClient();
+      const answer = await new Promise<string>((resolve, reject) => {
+        client.onComplete = resolve;
+        client.onError = (m) => reject(new Error(m));
+        client.generateQuestion({
+          apiKey: 'test-key',
+          model: 'models/gemini-4-live',
+          userIdea: 'Hỏi về timeline',
+          stageSummariesText: [],
+          summaryNotesText: ['[00:00 – 00:30] Cutover ngày mai'],
+          recentOriginalLines: ['Cutover is tomorrow'],
+          glossary: '',
+        });
+      });
+
+      expect(answer).toContain('Kết quả Audio Fallback thành công');
+      expect(MockWebSocket.instances).toHaveLength(2);
+      client.disconnect();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
   });
 });

@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.2] - 2026-12-11
+
+Bản vá khắc phục lỗi Tóm tắt trực tiếp, Tinh chỉnh bản dịch và Gợi ý câu hỏi trên Windows & Ubuntu, cải thiện độ ổn định âm thanh micro và làm gọn gói phát hành Ubuntu.
+
+### Cải tiến & Sửa lỗi
+
+- **Sửa lỗi Tóm tắt trực tiếp, Tinh chỉnh bản dịch và Gợi ý câu hỏi trên Windows & Ubuntu:** Tự động chuyển sang luồng tương thích với mô hình `Gemini 4 Live`, khắc phục tình trạng không tạo được tóm tắt hoặc bị treo trạng thái đang xử lý khi lỗi kết nối, đồng thời tự dùng lời thoại gốc làm nguồn dự phòng khi bản dịch chưa kịp hoàn tất.
+- **Cải thiện độ ổn định âm thanh micro:** Đồng bộ bản vá xử lý tần số lấy mẫu giúp micro Bluetooth và USB tránh trôi nhịp.
+- **Làm gọn danh sách file tải Ubuntu:** Loại bỏ các tệp phụ trợ đóng gói thừa khỏi trang phát hành.
+- Chi tiết release notes xem tại [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md).
+
 ## [0.3.1] - 2026-12-10
 
 Bản vá tập trung cải thiện thanh điều khiển và khả năng bật/tắt Microphone trực tiếp trên Windows.

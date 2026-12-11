@@ -519,6 +519,19 @@ export function useMeetingSession() {
       scheduleAutoSave();
     };
 
+    summary.onSummaryError = (message) => {
+      const failedID = activeSummaryNoteIDRef.current;
+      activeSummaryNoteIDRef.current = null;
+      if (failedID) {
+        setSummaryNotes((prev) =>
+          prev.filter(
+            (n) => !(n.id === failedID && n.bullets.length === 0 && !n.rawText.trim())
+          )
+        );
+      }
+      setErrorBanner(`Summary: ${message}`);
+    };
+
     summary.onStageSummaryComplete = (finalText) => {
       const bullets = SummaryBulletParser.parseBullets(finalText);
       const startNoteIdx = Math.max(0, lastSummarizedNoteCountRef.current - 12);
@@ -539,6 +552,10 @@ export function useMeetingSession() {
         },
       ]);
       scheduleAutoSave();
+    };
+
+    summary.onStageSummaryError = (message) => {
+      setErrorBanner(`Stage summary: ${message}`);
     };
 
     question.onDelta = (partial) => {
@@ -613,18 +630,33 @@ export function useMeetingSession() {
     const windowStartMs = sessionStartMs + startWindowSec * 1000;
     const windowEndMs = sessionStartMs + nowElapsedSec * 1000;
 
-    const sourceList = cur.enableLiveTranslation && viRef.current.length > 0 ? viRef.current : enRef.current;
-    const windowLines = sourceList
-      .filter((item) => item.timestampMs >= windowStartMs && item.timestampMs <= windowEndMs)
-      .map((item) => item.text.trim())
-      .filter(Boolean);
+    const filterInWindow = (list: TranscriptEntry[], minMs: number, maxMs: number, inclusiveEnd: boolean) =>
+      list
+        .filter((item) => {
+          const inRange =
+            item.timestampMs >= minMs &&
+            (inclusiveEnd ? item.timestampMs <= maxMs : item.timestampMs < maxMs);
+          return inRange || (inclusiveEnd && !item.isFinal);
+        })
+        .map((item) => item.text.trim())
+        .filter(Boolean);
+
+    const viWindowLines = cur.enableLiveTranslation
+      ? filterInWindow(viRef.current, windowStartMs, windowEndMs, true)
+      : [];
+    const useVI = viWindowLines.length > 0;
+    const windowLines = useVI
+      ? viWindowLines
+      : filterInWindow(enRef.current, windowStartMs, windowEndMs, true);
 
     if (windowLines.length === 0) return;
 
-    const previousContextLines = sourceList
-      .filter((item) => item.timestampMs >= preRollStartMs && item.timestampMs < windowStartMs)
-      .map((item) => item.text.trim())
-      .filter(Boolean);
+    const previousContextLines = filterInWindow(
+      useVI ? viRef.current : enRef.current,
+      preRollStartMs,
+      windowStartMs,
+      false
+    );
 
     const noteID = uid();
     activeSummaryNoteIDRef.current = noteID;
@@ -733,6 +765,14 @@ export function useMeetingSession() {
         enableTranslationOutput: cur.enableLiveTranslation,
       });
 
+      summaryClientRef.current?.connect({
+        apiKey: key,
+        model: cur.summaryModel,
+        targetLanguageCode: cur.targetLanguageCode,
+        translationDomainID: effectiveSummaryDomainID(cur),
+        glossary: cur.glossaryContext,
+      });
+
       if (cur.enableLiveTranslation && cur.enableContextRefiner) {
         refinerClientRef.current?.connect({
           apiKey: key,
@@ -751,6 +791,7 @@ export function useMeetingSession() {
       setIsCapturing(true);
     } catch (err) {
       translateClientRef.current?.disconnect();
+      summaryClientRef.current?.disconnect();
       refinerClientRef.current?.disconnect();
       setIsCapturing(false);
       setErrorBanner(err instanceof Error ? err.message : String(err));
@@ -771,11 +812,15 @@ export function useMeetingSession() {
     await PlatformBridge.stopAudioCapture();
     translateClientRef.current?.disconnect();
     refinerClientRef.current?.disconnect();
+    if (!activeSummaryNoteIDRef.current) {
+      summaryClientRef.current?.disconnect();
+    }
     await persistAutoSaveNow();
     void refreshSavedSessions();
   }, [elapsedSeconds, persistAutoSaveNow, refreshSavedSessions, triggerIntervalSummary]);
 
   const clearSession = useCallback(() => {
+    summaryClientRef.current?.disconnect();
     setEnTranscripts([]);
     setViTranscripts([]);
     setSummaryNotes([]);

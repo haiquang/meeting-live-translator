@@ -203,7 +203,7 @@ jobs:
           pnpm --dir desktop test
           pnpm --dir desktop tauri build --bundles deb,appimage
           mkdir -p dist
-          find desktop/src-tauri/target/release/bundle -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec cp {} dist/ \;
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.deb" -o \( -name "*.AppImage" ! -name "linuxdeploy*" \) \) -exec cp {} dist/ \;
           ls -lh dist/
 
       - name: Upload Ubuntu artifacts
