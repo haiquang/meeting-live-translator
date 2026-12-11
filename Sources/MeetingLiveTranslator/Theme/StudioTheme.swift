@@ -1,4 +1,5 @@
 import SwiftUI
+import MeetingCore
 
 enum StudioTheme {
     // Surfaces — Dark Studio Ink
@@ -133,5 +134,26 @@ struct AcousticLevelBars: View {
             }
         }
         .frame(width: 24, height: 14)
+    }
+}
+
+struct SessionTelemetryView: View {
+    @ObservedObject var telemetry: MeetingTelemetryStore
+    let isRunning: Bool
+    var compact: Bool = false
+    var legibilityShadow: Color = .clear
+
+    var body: some View {
+        HStack(spacing: compact ? 6 : 7) {
+            Text(SummaryNote.formatSeconds(telemetry.elapsedSeconds))
+                .font(.system(size: compact ? 11 : 12, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(isRunning ? StudioTheme.inkPrimary : StudioTheme.inkMuted)
+                .shadow(color: legibilityShadow, radius: compact ? 1.5 : 0, y: compact ? 1 : 0)
+                .frame(minWidth: compact ? 36 : 42, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+
+            AcousticLevelBars(level: telemetry.audioLevel, isRunning: isRunning)
+        }
     }
 }

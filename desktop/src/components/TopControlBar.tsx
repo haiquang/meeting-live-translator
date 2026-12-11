@@ -13,13 +13,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatElapsedSeconds } from '../services/formatters';
+import { useAudioLevel, useElapsedSeconds } from '../services/telemetryStore';
 import { AudioSourceOption, PlatformOS } from '../models/types';
 
 interface Props {
   platformOS: PlatformOS;
   isCapturing: boolean;
-  audioLevel: number;
-  elapsedSeconds: number;
   audioSources: AudioSourceOption[];
   selectedSourceID: string;
   onSelectSource: (id: string) => void;
@@ -38,10 +37,27 @@ interface Props {
   t: (vi: string, en: string) => string;
 }
 
-export const TopControlBar: React.FC<Props> = ({
+const SessionTelemetryMeter: React.FC<{ isCapturing: boolean }> = React.memo(({ isCapturing }) => {
+  const audioLevel = useAudioLevel();
+  const elapsedSeconds = useElapsedSeconds();
+
+  return (
+    <div className="vu-meter">
+      {isCapturing && <span className="rec-dot" />}
+      <div className="vu-bar-track" title="Input Audio Level">
+        <div
+          className="vu-bar-fill"
+          style={{ width: `${Math.min(100, Math.round(audioLevel * 100))}%` }}
+        />
+      </div>
+      <span className="elapsed-mono">{formatElapsedSeconds(elapsedSeconds)}</span>
+    </div>
+  );
+});
+SessionTelemetryMeter.displayName = 'SessionTelemetryMeter';
+
+export const TopControlBar: React.FC<Props> = React.memo(({
   isCapturing,
-  audioLevel,
-  elapsedSeconds,
   audioSources,
   selectedSourceID,
   onSelectSource,
@@ -82,16 +98,7 @@ export const TopControlBar: React.FC<Props> = ({
           </button>
         )}
 
-        <div className="vu-meter">
-          {isCapturing && <span className="rec-dot" />}
-          <div className="vu-bar-track" title="Input Audio Level">
-            <div
-              className="vu-bar-fill"
-              style={{ width: `${Math.min(100, Math.round(audioLevel * 100))}%` }}
-            />
-          </div>
-          <span className="elapsed-mono">{formatElapsedSeconds(elapsedSeconds)}</span>
-        </div>
+        <SessionTelemetryMeter isCapturing={isCapturing} />
 
         <select
           className="ctrl-select"
@@ -198,4 +205,5 @@ export const TopControlBar: React.FC<Props> = ({
       </div>
     </header>
   );
-};
+});
+TopControlBar.displayName = 'TopControlBar';

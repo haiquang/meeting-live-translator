@@ -121,6 +121,12 @@ struct SettingsView: View {
                 Section(t("Hiển thị & Trong suốt (Full & Mini PiP)", "Appearance & Transparency (Full & Mini PiP)")) {
                     Toggle(t("Hiện ô transcript gốc trong Mini Mode", "Show original transcript row in Mini Mode"), isOn: $settings.miniShowEnglish)
 
+                    Toggle(t("Hiển thị chữ mượt từng từ (Adaptive Smooth Reveal)", "Smooth word-by-word text reveal (Adaptive)"), isOn: $settings.enableSmoothStreaming)
+                        .help(t(
+                            "Nhả từng từ tự nhiên thay vì bật cả đoạn từ Gemini Live, tự tăng tốc khi hàng đợi dài.",
+                            "Smooths out batch text from Gemini Live by revealing words progressively with adaptive catch-up."
+                        ))
+
                     VStack(alignment: .leading) {
                         HStack {
                             Text(t("Độ mờ cửa sổ chính (Full Mode):", "Main Window Opacity (Full Mode):"))

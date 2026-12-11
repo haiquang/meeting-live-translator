@@ -16,10 +16,27 @@ private final class LifecycleMonitorBag: @unchecked Sendable {
 }
 
 @MainActor
+public final class MeetingTelemetryStore: ObservableObject {
+    @Published public var audioLevel: Float = 0
+    @Published public var elapsedSeconds: Int = 0
+
+    public init() {}
+}
+
+@MainActor
 public final class MeetingSessionViewModel: ObservableObject {
     @Published public var isRunning: Bool = false
-    @Published public var elapsedSeconds: Int = 0
-    @Published public var audioLevel: Float = 0
+    public let telemetry = MeetingTelemetryStore()
+
+    public var elapsedSeconds: Int {
+        get { telemetry.elapsedSeconds }
+        set { telemetry.elapsedSeconds = newValue }
+    }
+
+    public var audioLevel: Float {
+        get { telemetry.audioLevel }
+        set { telemetry.audioLevel = newValue }
+    }
 
     @Published public var availableSources: [AudioSourceOption] = [.systemAll]
     @Published public var selectedSource: AudioSourceOption = .systemAll
@@ -291,6 +308,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                     return
                 }
                 self.viEntries[idx].text = refinedText
+                self.viEntries[idx].isFinal = true
                 self.viEntries[idx].isRefined = true
                 self.hasUnsavedChanges = true
             }
@@ -1503,13 +1521,20 @@ public final class MeetingSessionViewModel: ObservableObject {
         case .en:
             if let lastIndex = enEntries.indices.last, !enEntries[lastIndex].isFinal {
                 let updated = joinTokenStream(current: enEntries[lastIndex].text, addition: chunk)
-                enEntries[lastIndex].text = updated
-
-                if updated.count >= 280,
-                   let lastChar = updated.trimmingCharacters(in: .whitespaces).last,
-                   ".!?。".contains(lastChar) {
+                if let split = TranscriptParagraphSplitter.splitIfNeeded(updated) {
+                    enEntries[lastIndex].text = split.completed
                     enEntries[lastIndex].isFinal = true
                     enqueueRefinementIfNeeded(forENIndex: lastIndex)
+
+                    if let rem = split.remainder, !rem.isEmpty {
+                        let nextEntry = TranscriptEntry(timestamp: Date(), text: rem, isFinal: false)
+                        activeENEntryID = nextEntry.id
+                        enEntries.append(nextEntry)
+                    } else {
+                        activeENEntryID = nil
+                    }
+                } else {
+                    enEntries[lastIndex].text = updated
                 }
             } else {
                 let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1522,12 +1547,22 @@ public final class MeetingSessionViewModel: ObservableObject {
         case .vi:
             if let lastIndex = viEntries.indices.last, !viEntries[lastIndex].isFinal {
                 let updated = joinTokenStream(current: viEntries[lastIndex].text, addition: chunk)
-                viEntries[lastIndex].text = updated
-
-                if updated.count >= 280,
-                   let lastChar = updated.trimmingCharacters(in: .whitespaces).last,
-                   ".!?。".contains(lastChar) {
+                if let split = TranscriptParagraphSplitter.splitIfNeeded(updated) {
+                    viEntries[lastIndex].text = split.completed
                     viEntries[lastIndex].isFinal = true
+
+                    if let rem = split.remainder, !rem.isEmpty {
+                        let nextEntry = TranscriptEntry(
+                            timestamp: Date(),
+                            text: rem,
+                            isFinal: false,
+                            isRefined: false,
+                            linkedENID: activeENEntryID
+                        )
+                        viEntries.append(nextEntry)
+                    }
+                } else {
+                    viEntries[lastIndex].text = updated
                 }
             } else {
                 let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1596,7 +1631,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             let placeholder = TranscriptEntry(
                 timestamp: enEntry.timestamp,
                 text: "Đang dịch chuẩn theo ngữ cảnh...",
-                isFinal: true,
+                isFinal: false,
                 isRefined: false,
                 linkedENID: enEntry.id
             )

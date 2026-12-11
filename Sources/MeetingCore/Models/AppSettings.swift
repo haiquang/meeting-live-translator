@@ -23,6 +23,7 @@ public final class AppSettings: ObservableObject {
         static let enableLiveTranslation = "mlt.enableLiveTranslation"
         static let enableAutoSave = "mlt.enableAutoSave"
         static let autoSaveDirectoryPath = "mlt.autoSaveDirectoryPath"
+        static let enableSmoothStreaming = "mlt.enableSmoothStreaming"
     }
 
     private let defaults: UserDefaults
@@ -107,6 +108,10 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(autoSaveDirectoryPath, forKey: Keys.autoSaveDirectoryPath) }
     }
 
+    @Published public var enableSmoothStreaming: Bool {
+        didSet { defaults.set(enableSmoothStreaming, forKey: Keys.enableSmoothStreaming) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -185,6 +190,12 @@ public final class AppSettings: ObservableObject {
 
         let storedAutoSaveDir = defaults.string(forKey: Keys.autoSaveDirectoryPath)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.autoSaveDirectoryPath = storedAutoSaveDir.isEmpty ? MeetingAutoSaveStore.defaultDirectoryPath : storedAutoSaveDir
+
+        if defaults.object(forKey: Keys.enableSmoothStreaming) == nil {
+            self.enableSmoothStreaming = true
+        } else {
+            self.enableSmoothStreaming = defaults.bool(forKey: Keys.enableSmoothStreaming)
+        }
     }
 
     public var trimmedAPIKey: String {

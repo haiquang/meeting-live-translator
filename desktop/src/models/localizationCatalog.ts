@@ -2815,5 +2815,29 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "fr": "Changer l'opacité du fond Mini",
     "es": "Cambiar opacidad del fondo Mini",
     "de": "Mini-Hintergrundtransparenz durchschalten"
+  },
+  "Smooth word-by-word text reveal (Adaptive)": {
+    "zh": "逐词平滑显示字幕（自适应追赶）",
+    "ja": "単語ごとのスムーズ表示（自動追従）",
+    "ko": "단어별 부드러운 텍스트 표시 (자동 속도 조절)",
+    "fr": "Affichage fluide mot à mot (Adaptatif)",
+    "es": "Visualización fluida palabra por palabra (Adaptativa)",
+    "de": "Flüssige Wort-für-Wort-Anzeige (Adaptiv)"
+  },
+  "Smooths out batch text from Gemini Live by revealing words progressively with adaptive catch-up.": {
+    "zh": "通过按词渐进释放与自适应追赶，消除 Gemini Live 分批返回文字的卡顿感。",
+    "ja": "Gemini Live のバッチ出力を単語単位で滑らかに表示し、遅延時は自動で追いつきます。",
+    "ko": "Gemini Live의 일괄 텍스트를 단어별로 부드럽게 표시하며 지연 시 자동으로 따라잡습니다.",
+    "fr": "Lisse les lots de texte de Gemini Live en affichant les mots progressivement avec rattrapage adaptatif.",
+    "es": "Suaviza los bloques de texto de Gemini Live mostrando las palabras de forma progresiva y adaptativa.",
+    "de": "Glättet Textblöcke von Gemini Live durch fortschreitende Wort-für-Wort-Anzeige mit adaptivem Aufholen."
+  },
+  "Latest": {
+    "zh": "最新",
+    "ja": "最新",
+    "ko": "최신",
+    "fr": "Récent",
+    "es": "Último",
+    "de": "Aktuell"
   }
 };

@@ -90,14 +90,12 @@ struct MiniSubtitleView: View {
             .buttonStyle(.plain)
             .help(viewModel.isRunning ? t("Dừng dịch", "Stop") : t("Bắt đầu dịch", "Start"))
 
-            Text(formatElapsed(viewModel.elapsedSeconds))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(viewModel.isRunning ? StudioTheme.inkPrimary : StudioTheme.inkMuted)
-                .shadow(color: legibilityShadow, radius: 1.5, y: 1)
-                .frame(width: 36, alignment: .leading)
-
-            AcousticLevelBars(level: viewModel.audioLevel, isRunning: viewModel.isRunning)
+            SessionTelemetryView(
+                telemetry: viewModel.telemetry,
+                isRunning: viewModel.isRunning,
+                compact: true,
+                legibilityShadow: legibilityShadow
+            )
 
             tabSwitcher
 
@@ -249,7 +247,7 @@ struct MiniSubtitleView: View {
                     fill: Color(hex: 0x113334, alpha: 0.88)
                 )
                 if let entry, !entry.text.isEmpty {
-                    captionText(entry.text)
+                    miniRollingCaption(entry: entry)
                     if entry.isFinal && entry.isRefined {
                         Image(systemName: "checkmark")
                             .font(.system(size: 9, weight: .bold))
@@ -271,7 +269,7 @@ struct MiniSubtitleView: View {
                     fill: Color(hex: 0x222834, alpha: 0.88)
                 )
                 if let entry, !entry.text.isEmpty {
-                    captionText(entry.text)
+                    miniRollingCaption(entry: entry)
                 } else {
                     emptyCaption(
                         viewModel.isRunning
@@ -285,7 +283,7 @@ struct MiniSubtitleView: View {
                     let rangeLabel = "\(formatElapsed(latestNote.elapsedStart))–\(formatElapsed(latestNote.elapsedEnd))"
                     let joined = latestNote.bullets.isEmpty ? latestNote.rawText : latestNote.bullets.joined(separator: " · ")
                     inlineTag(rangeLabel, tint: StudioTheme.accentTealBright, fill: Color(hex: 0x113334, alpha: 0.88))
-                    captionText(joined)
+                    miniRollingCaption(entryKey: latestNote.id.uuidString, text: joined, isFinal: latestNote.isFinal, isRefined: false)
                 } else if let latestStage = viewModel.stageSummaries.last, !latestStage.bullets.isEmpty {
                     let stageLabel = "S\(latestStage.stageIndex)"
                     inlineTag(stageLabel, tint: StudioTheme.accentTealBright, fill: Color(hex: 0x113334, alpha: 0.88))
@@ -311,6 +309,28 @@ struct MiniSubtitleView: View {
                     .fill(fill)
             )
             .fixedSize()
+    }
+
+    private func miniRollingCaption(entry: TranscriptEntry) -> some View {
+        MiniRollingCaptionViewport(
+            entryKey: entry.id.uuidString,
+            text: entry.text,
+            isFinal: entry.isFinal,
+            isRefined: entry.isRefined,
+            enabled: settings.enableSmoothStreaming,
+            legibilityShadow: legibilityShadow
+        )
+    }
+
+    private func miniRollingCaption(entryKey: String, text: String, isFinal: Bool, isRefined: Bool) -> some View {
+        MiniRollingCaptionViewport(
+            entryKey: entryKey,
+            text: text,
+            isFinal: isFinal,
+            isRefined: isRefined,
+            enabled: settings.enableSmoothStreaming,
+            legibilityShadow: legibilityShadow
+        )
     }
 
     private func captionText(_ text: String) -> some View {
@@ -348,5 +368,65 @@ struct MiniSubtitleView: View {
         let mins = seconds / 60
         let secs = seconds % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+}
+
+private struct MiniRollingCaptionViewport: View {
+    let entryKey: String
+    let text: String
+    let isFinal: Bool
+    let isRefined: Bool
+    let enabled: Bool
+    let legibilityShadow: Color
+
+    @State private var lastScrollAt: CFAbsoluteTime = 0
+    private let tailAnchorID = "mini-caption-tail-anchor"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    SmoothStreamingTextView(
+                        entryKey: entryKey,
+                        text: text,
+                        isFinal: isFinal,
+                        isRefined: isRefined,
+                        enabled: enabled,
+                        font: .system(size: 13.5, weight: .medium),
+                        lineSpacing: 2,
+                        foregroundColor: StudioTheme.inkPrimary,
+                        shadowColor: legibilityShadow,
+                        shadowRadius: 2,
+                        onRevealProgress: {
+                            scrollToTail(proxy: proxy)
+                        }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Color.clear
+                        .frame(height: 1)
+                        .id(tailAnchorID)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 38, alignment: .topLeading)
+            .onAppear {
+                proxy.scrollTo(tailAnchorID, anchor: .bottom)
+            }
+            .onChange(of: entryKey) {
+                proxy.scrollTo(tailAnchorID, anchor: .bottom)
+            }
+            .onChange(of: text) {
+                scrollToTail(proxy: proxy)
+            }
+        }
+    }
+
+    private func scrollToTail(proxy: ScrollViewProxy) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastScrollAt >= 0.08 else { return }
+        lastScrollAt = now
+        withAnimation(.easeOut(duration: 0.12)) {
+            proxy.scrollTo(tailAnchorID, anchor: .bottom)
+        }
     }
 }

@@ -27,6 +27,7 @@ export interface AppSettings {
   enableLiveTranslation: boolean;
   enableAutoSave: boolean;
   autoSaveDirectoryPath: string;
+  enableSmoothStreaming: boolean;
 }
 
 const STORAGE_KEY = 'mlt.desktop.settings.v1';
@@ -53,6 +54,7 @@ export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
     enableLiveTranslation: true,
     enableAutoSave: true,
     autoSaveDirectoryPath: defaultSaveDir,
+    enableSmoothStreaming: true,
   };
 }
 
@@ -72,6 +74,7 @@ export function loadSettings(defaultSaveDir = ''): AppSettings {
       summaryModel: parsed.summaryModel?.trim() || base.summaryModel,
       minutesModel: parsed.minutesModel?.trim() || base.minutesModel,
       autoSaveDirectoryPath: parsed.autoSaveDirectoryPath?.trim() || defaultSaveDir,
+      enableSmoothStreaming: parsed.enableSmoothStreaming ?? base.enableSmoothStreaming,
     };
   } catch {
     return base;

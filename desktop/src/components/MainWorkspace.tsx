@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   CheckCircle2,
   Copy,
   FileDown,
@@ -24,6 +25,7 @@ import {
 } from '../models/types';
 import { formatClockHMS, formatTimeRange } from '../services/formatters';
 import { DomainPickerPopover } from './DomainPickerPopover';
+import { SmoothStreamingText } from './SmoothStreamingText';
 
 interface Props {
   uiLanguage: AppLanguageCode;
@@ -31,6 +33,7 @@ interface Props {
   targetLanguageCode: string;
   translationDomainID: string;
   enableLiveTranslation: boolean;
+  enableSmoothStreaming: boolean;
   summaryIntervalSeconds: number;
   enTranscripts: TranscriptEntry[];
   viTranscripts: TranscriptEntry[];
@@ -62,12 +65,112 @@ function statusDotColor(state: ConnectionState): string {
   }
 }
 
-export const MainWorkspace: React.FC<Props> = ({
+function useSmoothAutoScroll(depsKey: string) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pinnedRef = useRef(true);
+  const [isPinned, setIsPinned] = useState(true);
+  const rafRef = useRef<number | null>(null);
+  const animActiveRef = useRef(false);
+
+  const stepScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || !pinnedRef.current) {
+      rafRef.current = null;
+      animActiveRef.current = false;
+      return;
+    }
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    const diff = target - el.scrollTop;
+    if (diff <= 1) {
+      el.scrollTop = target;
+      rafRef.current = null;
+      animActiveRef.current = false;
+      return;
+    }
+    el.scrollTop += Math.max(1, diff * 0.28);
+    rafRef.current = requestAnimationFrame(stepScroll);
+  }, []);
+
+  const nudgeToBottom = useCallback(() => {
+    if (!pinnedRef.current || animActiveRef.current) return;
+    animActiveRef.current = true;
+    rafRef.current = requestAnimationFrame(stepScroll);
+  }, [stepScroll]);
+
+  const jumpToBottom = useCallback(() => {
+    pinnedRef.current = true;
+    setIsPinned(true);
+    nudgeToBottom();
+  }, [nudgeToBottom]);
+
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const nearBottom = distanceFromBottom <= 48;
+    if (nearBottom !== pinnedRef.current) {
+      pinnedRef.current = nearBottom;
+      setIsPinned(nearBottom);
+    }
+  }, []);
+
+  useEffect(() => {
+    nudgeToBottom();
+  }, [depsKey, nudgeToBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  return { scrollRef, isPinned, onScroll, nudgeToBottom, jumpToBottom };
+}
+
+interface TranscriptRowItemProps {
+  entry: TranscriptEntry;
+  badgeLabel?: string;
+  showRefinedBadge: boolean;
+  enableSmoothStreaming: boolean;
+  onRevealProgress?: () => void;
+}
+
+const TranscriptRowItem: React.FC<TranscriptRowItemProps> = React.memo(
+  ({ entry, badgeLabel, showRefinedBadge, enableSmoothStreaming, onRevealProgress }) => (
+    <div className={`transcript-row ${!entry.isFinal ? 'transcript-row-draft' : ''}`}>
+      <div className="transcript-meta">
+        <span>{formatClockHMS(entry.timestampMs)}</span>
+        {showRefinedBadge && entry.isRefined && (
+          <span className="pill-badge pill-badge-emerald">✓ Refined</span>
+        )}
+        {!entry.isFinal && badgeLabel && (
+          <span className="pill-badge pill-badge-accent">{badgeLabel}</span>
+        )}
+      </div>
+      <div>
+        <SmoothStreamingText
+          entryId={entry.id}
+          text={entry.text}
+          isFinal={entry.isFinal}
+          isRefined={entry.isRefined}
+          enabled={enableSmoothStreaming}
+          onRevealProgress={onRevealProgress}
+        />
+      </div>
+    </div>
+  )
+);
+TranscriptRowItem.displayName = 'TranscriptRowItem';
+
+export const MainWorkspace: React.FC<Props> = React.memo(({
   uiLanguage,
   t,
   targetLanguageCode,
   translationDomainID,
   enableLiveTranslation,
+  enableSmoothStreaming,
   summaryIntervalSeconds,
   enTranscripts,
   viTranscripts,
@@ -92,26 +195,15 @@ export const MainWorkspace: React.FC<Props> = ({
   const [questionInput, setQuestionInput] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const enEndRef = useRef<HTMLDivElement | null>(null);
-  const viEndRef = useRef<HTMLDivElement | null>(null);
-  const sumEndRef = useRef<HTMLDivElement | null>(null);
-  const qEndRef = useRef<HTMLDivElement | null>(null);
+  const lastEN = enTranscripts[enTranscripts.length - 1];
+  const lastVI = viTranscripts[viTranscripts.length - 1];
+  const lastNote = summaryNotes[summaryNotes.length - 1];
+  const lastQ = questionMessages[questionMessages.length - 1];
 
-  useEffect(() => {
-    enEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [enTranscripts.length, enTranscripts[enTranscripts.length - 1]?.text]);
-
-  useEffect(() => {
-    viEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [viTranscripts.length, viTranscripts[viTranscripts.length - 1]?.text]);
-
-  useEffect(() => {
-    sumEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [summaryNotes.length, summaryNotes[summaryNotes.length - 1]?.rawText]);
-
-  useEffect(() => {
-    qEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [questionMessages.length, questionMessages[questionMessages.length - 1]?.text]);
+  const enScroll = useSmoothAutoScroll(`${enTranscripts.length}:${lastEN?.text ?? ''}`);
+  const viScroll = useSmoothAutoScroll(`${viTranscripts.length}:${lastVI?.text ?? ''}`);
+  const sumScroll = useSmoothAutoScroll(`${summaryNotes.length}:${lastNote?.rawText ?? ''}`);
+  const qScroll = useSmoothAutoScroll(`${questionMessages.length}:${lastQ?.text ?? ''}`);
 
   const startDragHorizontal = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -187,60 +279,77 @@ export const MainWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="pane-body">
-              {questionMessages.length === 0 ? (
-                <div className="empty-state">
-                  <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {t('Chưa có câu hỏi nào.', 'No questions yet.')}
+            <div className="pane-body-wrap">
+              <div className="pane-body" ref={qScroll.scrollRef} onScroll={qScroll.onScroll}>
+                {questionMessages.length === 0 ? (
+                  <div className="empty-state">
+                    <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      {t('Chưa có câu hỏi nào.', 'No questions yet.')}
+                    </div>
+                    <div style={{ fontSize: 12 }}>
+                      {t(
+                        'Nhập ý bạn muốn hỏi bên dưới; AI sẽ đọc Tóm tắt & Transcript để viết thành câu hỏi tự nhiên bằng ngôn ngữ của cuộc họp.',
+                        'Type your question idea below; AI uses the Summary & Transcript to phrase it naturally in the meeting language.'
+                      )}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12 }}>
-                    {t(
-                      'Nhập ý bạn muốn hỏi bên dưới; AI sẽ đọc Tóm tắt & Transcript để viết thành câu hỏi tự nhiên bằng ngôn ngữ của cuộc họp.',
-                      'Type your question idea below; AI uses the Summary & Transcript to phrase it naturally in the meeting language.'
-                    )}
-                  </div>
-                </div>
-              ) : (
-                questionMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`question-bubble ${
-                      msg.role === 'user' ? 'question-user' : 'question-ai'
-                    }`}
-                  >
+                ) : (
+                  questionMessages.map((msg) => (
                     <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        marginBottom: 3,
-                        fontSize: 10.5,
-                        color: 'var(--text-muted)',
-                      }}
+                      key={msg.id}
+                      className={`question-bubble ${
+                        msg.role === 'user' ? 'question-user' : 'question-ai'
+                      }`}
                     >
-                      <span>{msg.role === 'user' ? t('Ý muốn hỏi', 'Your Idea') : t('Câu hỏi gợi ý', 'Suggested Question')}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span>{formatClockHMS(msg.timestampMs)}</span>
-                        {msg.role === 'assistant' && msg.text && !msg.isStreaming && (
-                          <button
-                            type="button"
-                            className="ctrl-btn"
-                            style={{ height: 20, padding: '0 5px', fontSize: 10.5 }}
-                            onClick={() => void copyText(msg.text, msg.id)}
-                          >
-                            {copiedKey === msg.id ? <CheckCircle2 size={11} color="#10b981" /> : <Copy size={11} />}
-                          </button>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          marginBottom: 3,
+                          fontSize: 10.5,
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <span>{msg.role === 'user' ? t('Ý muốn hỏi', 'Your Idea') : t('Câu hỏi gợi ý', 'Suggested Question')}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span>{formatClockHMS(msg.timestampMs)}</span>
+                          {msg.role === 'assistant' && msg.text && !msg.isStreaming && (
+                            <button
+                              type="button"
+                              className="ctrl-btn"
+                              style={{ height: 20, padding: '0 5px', fontSize: 10.5 }}
+                              onClick={() => void copyText(msg.text, msg.id)}
+                            >
+                              {copiedKey === msg.id ? <CheckCircle2 size={11} color="#10b981" /> : <Copy size={11} />}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>
+                        {msg.role === 'assistant' && msg.text ? (
+                          <SmoothStreamingText
+                            entryId={msg.id}
+                            text={msg.text}
+                            isFinal={!msg.isStreaming}
+                            enabled={enableSmoothStreaming}
+                            onRevealProgress={qScroll.nudgeToBottom}
+                          />
+                        ) : (
+                          msg.text || (msg.isStreaming ? '...' : '')
                         )}
                       </div>
                     </div>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>
-                      {msg.text || (msg.isStreaming ? '...' : '')}
-                    </div>
-                  </div>
-                ))
+                  ))
+                )}
+              </div>
+              {!qScroll.isPinned && questionMessages.length > 0 && (
+                <button type="button" className="jump-latest-btn" onClick={qScroll.jumpToBottom}>
+                  <ArrowDown size={11} />
+                  <span>{t('Mới nhất', 'Latest')}</span>
+                </button>
               )}
-              <div ref={qEndRef} />
             </div>
 
             <form className="question-composer" onSubmit={handleSubmitQuestion}>
@@ -298,59 +407,82 @@ export const MainWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="pane-body">
-              {stageSummaries.length === 0 && summaryNotes.length === 0 ? (
-                <div className="empty-state">
-                  <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {t('Chưa có tóm tắt', 'No summary yet')}
-                  </div>
-                  <div style={{ fontSize: 12 }}>
-                    {t(
-                      'Mỗi khoảng thời gian (30s) hệ thống sẽ chốt các ý chính (±8s ngữ cảnh liên tục).',
-                      'Key bullet points are captured per interval with ±8s rolling context.'
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {stageSummaries.map((st) => (
-                    <div key={st.id} className="summary-card summary-card-stage">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700, color: '#a5b4fc' }}>
-                        <span>STAGE {st.stageIndex}</span>
-                        <span>{formatTimeRange(st.elapsedStart, st.elapsedEnd)}</span>
-                      </div>
-                      <ul className="summary-list">
-                        {st.bullets.map((b, idx) => (
-                          <li key={idx}>{b}</li>
-                        ))}
-                      </ul>
+            <div className="pane-body-wrap">
+              <div className="pane-body" ref={sumScroll.scrollRef} onScroll={sumScroll.onScroll}>
+                {stageSummaries.length === 0 && summaryNotes.length === 0 ? (
+                  <div className="empty-state">
+                    <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      {t('Chưa có tóm tắt', 'No summary yet')}
                     </div>
-                  ))}
-
-                  {summaryNotes.map((note) => (
-                    <div key={note.id} className="summary-card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)' }}>
-                        <span>[{formatTimeRange(note.elapsedStart, note.elapsedEnd)}]</span>
-                        {!note.isFinal && (
-                          <span style={{ color: '#f59e0b' }}>
-                            {t('Đang tóm tắt ngữ cảnh...', 'Summarizing context...')}
-                          </span>
-                        )}
-                      </div>
-                      {note.bullets.length > 0 ? (
+                    <div style={{ fontSize: 12 }}>
+                      {t(
+                        'Mỗi khoảng thời gian (30s) hệ thống sẽ chốt các ý chính (±8s ngữ cảnh liên tục).',
+                        'Key bullet points are captured per interval with ±8s rolling context.'
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {stageSummaries.map((st) => (
+                      <div key={st.id} className="summary-card summary-card-stage">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700, color: '#a5b4fc' }}>
+                          <span>STAGE {st.stageIndex}</span>
+                          <span>{formatTimeRange(st.elapsedStart, st.elapsedEnd)}</span>
+                        </div>
                         <ul className="summary-list">
-                          {note.bullets.map((b, idx) => (
+                          {st.bullets.map((b, idx) => (
                             <li key={idx}>{b}</li>
                           ))}
                         </ul>
-                      ) : note.rawText ? (
-                        <div style={{ marginTop: 4 }}>{note.rawText}</div>
-                      ) : null}
-                    </div>
-                  ))}
-                </>
+                      </div>
+                    ))}
+
+                    {summaryNotes.map((note) => (
+                      <div key={note.id} className="summary-card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)' }}>
+                          <span>[{formatTimeRange(note.elapsedStart, note.elapsedEnd)}]</span>
+                          {!note.isFinal && (
+                            <span style={{ color: '#f59e0b' }}>
+                              {t('Đang tóm tắt ngữ cảnh...', 'Summarizing context...')}
+                            </span>
+                          )}
+                        </div>
+                        {note.bullets.length > 0 ? (
+                          <ul className="summary-list">
+                            {note.bullets.map((b, idx) => (
+                              <li key={idx}>
+                                <SmoothStreamingText
+                                  entryId={`${note.id}-b${idx}`}
+                                  text={b}
+                                  isFinal={note.isFinal}
+                                  enabled={enableSmoothStreaming}
+                                  onRevealProgress={!note.isFinal ? sumScroll.nudgeToBottom : undefined}
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        ) : note.rawText ? (
+                          <div style={{ marginTop: 4, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+                            <SmoothStreamingText
+                              entryId={note.id}
+                              text={note.rawText}
+                              isFinal={note.isFinal}
+                              enabled={enableSmoothStreaming}
+                              onRevealProgress={!note.isFinal ? sumScroll.nudgeToBottom : undefined}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+              {!sumScroll.isPinned && (stageSummaries.length > 0 || summaryNotes.length > 0) && (
+                <button type="button" className="jump-latest-btn" onClick={sumScroll.jumpToBottom}>
+                  <ArrowDown size={11} />
+                  <span>{t('Mới nhất', 'Latest')}</span>
+                </button>
               )}
-              <div ref={sumEndRef} />
             </div>
           </section>
         </div>
@@ -376,31 +508,34 @@ export const MainWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="pane-body">
-              {enTranscripts.length === 0 ? (
-                <div className="empty-state">
-                  {t(
-                    'Chưa có transcript. Nhấn "Bắt đầu" khi cuộc họp đang phát âm thanh.',
-                    'No transcript yet. Click Start while meeting audio is playing.'
-                  )}
-                </div>
-              ) : (
-                enTranscripts.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`transcript-row ${!entry.isFinal ? 'transcript-row-draft' : ''}`}
-                  >
-                    <div className="transcript-meta">
-                      <span>{formatClockHMS(entry.timestampMs)}</span>
-                      {!entry.isFinal && (
-                        <span className="pill-badge pill-badge-accent">LIVE</span>
-                      )}
-                    </div>
-                    <div>{entry.text}</div>
+            <div className="pane-body-wrap">
+              <div className="pane-body" ref={enScroll.scrollRef} onScroll={enScroll.onScroll}>
+                {enTranscripts.length === 0 ? (
+                  <div className="empty-state">
+                    {t(
+                      'Chưa có transcript. Nhấn "Bắt đầu" khi cuộc họp đang phát âm thanh.',
+                      'No transcript yet. Click Start while meeting audio is playing.'
+                    )}
                   </div>
-                ))
+                ) : (
+                  enTranscripts.map((entry) => (
+                    <TranscriptRowItem
+                      key={entry.id}
+                      entry={entry}
+                      badgeLabel="LIVE"
+                      showRefinedBadge={false}
+                      enableSmoothStreaming={enableSmoothStreaming}
+                      onRevealProgress={!entry.isFinal ? enScroll.nudgeToBottom : undefined}
+                    />
+                  ))
+                )}
+              </div>
+              {!enScroll.isPinned && enTranscripts.length > 0 && (
+                <button type="button" className="jump-latest-btn" onClick={enScroll.jumpToBottom}>
+                  <ArrowDown size={11} />
+                  <span>{t('Mới nhất', 'Latest')}</span>
+                </button>
               )}
-              <div ref={enEndRef} />
             </div>
           </section>
 
@@ -457,46 +592,46 @@ export const MainWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="pane-body">
-              {!enableLiveTranslation ? (
-                <div className="empty-state">
-                  <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {t('Dịch trực tiếp đang tắt', 'Live Translation is Off')}
-                  </div>
-                  <div style={{ fontSize: 12 }}>
-                    {t(
-                      'App chỉ nhận transcript gốc để tiết kiệm chi phí. Phần Tóm tắt phía trên vẫn chạy bình thường từ transcript gốc.',
-                      'Only capturing original transcript to reduce cost. The Summary panel above continues from the original transcript.'
-                    )}
-                  </div>
-                </div>
-              ) : viTranscripts.length === 0 ? (
-                <div className="empty-state">
-                  {t(
-                    'Bản dịch sẽ hiển thị ngay khi có câu nói bằng lời.',
-                    'Live translation appears as soon as spoken audio arrives.'
-                  )}
-                </div>
-              ) : (
-                viTranscripts.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`transcript-row ${!entry.isFinal ? 'transcript-row-draft' : ''}`}
-                  >
-                    <div className="transcript-meta">
-                      <span>{formatClockHMS(entry.timestampMs)}</span>
-                      {entry.isRefined && (
-                        <span className="pill-badge pill-badge-emerald">✓ Refined</span>
-                      )}
-                      {!entry.isFinal && (
-                        <span className="pill-badge pill-badge-accent">{targetLangDisplay}</span>
+            <div className="pane-body-wrap">
+              <div className="pane-body" ref={viScroll.scrollRef} onScroll={viScroll.onScroll}>
+                {!enableLiveTranslation ? (
+                  <div className="empty-state">
+                    <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      {t('Dịch trực tiếp đang tắt', 'Live Translation is Off')}
+                    </div>
+                    <div style={{ fontSize: 12 }}>
+                      {t(
+                        'App chỉ nhận transcript gốc để tiết kiệm chi phí. Phần Tóm tắt phía trên vẫn chạy bình thường từ transcript gốc.',
+                        'Only capturing original transcript to reduce cost. The Summary panel above continues from the original transcript.'
                       )}
                     </div>
-                    <div>{entry.text}</div>
                   </div>
-                ))
+                ) : viTranscripts.length === 0 ? (
+                  <div className="empty-state">
+                    {t(
+                      'Bản dịch sẽ hiển thị ngay khi có câu nói bằng lời.',
+                      'Live translation appears as soon as spoken audio arrives.'
+                    )}
+                  </div>
+                ) : (
+                  viTranscripts.map((entry) => (
+                    <TranscriptRowItem
+                      key={entry.id}
+                      entry={entry}
+                      badgeLabel={targetLangDisplay}
+                      showRefinedBadge={true}
+                      enableSmoothStreaming={enableSmoothStreaming}
+                      onRevealProgress={!entry.isFinal ? viScroll.nudgeToBottom : undefined}
+                    />
+                  ))
+                )}
+              </div>
+              {!viScroll.isPinned && enableLiveTranslation && viTranscripts.length > 0 && (
+                <button type="button" className="jump-latest-btn" onClick={viScroll.jumpToBottom}>
+                  <ArrowDown size={11} />
+                  <span>{t('Mới nhất', 'Latest')}</span>
+                </button>
               )}
-              <div ref={viEndRef} />
             </div>
           </section>
         </div>
@@ -529,4 +664,5 @@ export const MainWorkspace: React.FC<Props> = ({
       </footer>
     </>
   );
-};
+});
+MainWorkspace.displayName = 'MainWorkspace';

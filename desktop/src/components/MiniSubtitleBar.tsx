@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Contrast, Eye, EyeOff, Maximize2, Play, Square } from 'lucide-react';
 import {
   StageSummary,
@@ -8,14 +8,26 @@ import {
 } from '../models/types';
 import { formatElapsedSeconds } from '../services/formatters';
 import { PlatformBridge } from '../services/platformBridge';
+import { useElapsedSeconds } from '../services/telemetryStore';
+import { SmoothStreamingText } from './SmoothStreamingText';
 
 type MiniTab = 'translation' | 'original' | 'summary';
 
+const MiniElapsedLabel: React.FC = React.memo(() => {
+  const elapsedSeconds = useElapsedSeconds();
+  return (
+    <span className="elapsed-mono" style={{ fontSize: 11 }}>
+      {formatElapsedSeconds(elapsedSeconds)}
+    </span>
+  );
+});
+MiniElapsedLabel.displayName = 'MiniElapsedLabel';
+
 interface Props {
   isCapturing: boolean;
-  elapsedSeconds: number;
   targetLanguageCode: string;
   enableLiveTranslation: boolean;
+  enableSmoothStreaming: boolean;
   hideFromScreenShare: boolean;
   miniOpacity: number;
   enTranscripts: TranscriptEntry[];
@@ -30,11 +42,11 @@ interface Props {
   t: (vi: string, en: string) => string;
 }
 
-export const MiniSubtitleBar: React.FC<Props> = ({
+export const MiniSubtitleBar: React.FC<Props> = React.memo(({
   isCapturing,
-  elapsedSeconds,
   targetLanguageCode,
   enableLiveTranslation,
+  enableSmoothStreaming,
   hideFromScreenShare,
   miniOpacity,
   enTranscripts,
@@ -49,6 +61,8 @@ export const MiniSubtitleBar: React.FC<Props> = ({
   t,
 }) => {
   const [selectedTab, setSelectedTab] = useState<MiniTab>('translation');
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const trackRafRef = useRef<number | null>(null);
 
   const activeTab: MiniTab =
     !enableLiveTranslation && selectedTab === 'translation' ? 'original' : selectedTab;
@@ -63,14 +77,53 @@ export const MiniSubtitleBar: React.FC<Props> = ({
   const badge = targetShortBadge(targetLanguageCode);
   const opacityPct = Math.round(miniOpacity * 100);
 
+  const scrollCaptionToTail = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el || trackRafRef.current !== null) return;
+    trackRafRef.current = requestAnimationFrame(() => {
+      trackRafRef.current = null;
+      const node = viewportRef.current;
+      if (!node) return;
+      const target = Math.max(0, node.scrollHeight - node.clientHeight);
+      if (target - node.scrollTop > 1) {
+        node.scrollTop = target;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    scrollCaptionToTail();
+  }, [activeTab, latestVI?.id, latestVI?.text, latestEN?.id, latestEN?.text, latestNote?.id, latestNote?.rawText, latestNote?.bullets.length, scrollCaptionToTail]);
+
+  useEffect(() => {
+    return () => {
+      if (trackRafRef.current !== null) {
+        cancelAnimationFrame(trackRafRef.current);
+      }
+    };
+  }, []);
+
   const renderReadingContent = () => {
     if (activeTab === 'translation') {
       return (
         <>
           <span className="mini-tag mini-tag-accent">{badge}</span>
-          <span className={latestVI?.text ? 'mini-caption' : 'mini-caption-muted'}>
-            {latestVI?.text || t('Đang lắng nghe...', 'Listening...')}
-          </span>
+          {latestVI?.text ? (
+            <div ref={viewportRef} className="mini-caption-viewport">
+              <div key={latestVI.id} className="mini-caption-flow mini-caption-turn">
+                <SmoothStreamingText
+                  entryId={latestVI.id}
+                  text={latestVI.text}
+                  isFinal={latestVI.isFinal}
+                  isRefined={latestVI.isRefined}
+                  enabled={enableSmoothStreaming}
+                  onRevealProgress={scrollCaptionToTail}
+                />
+              </div>
+            </div>
+          ) : (
+            <span className="mini-caption-muted">{t('Đang lắng nghe...', 'Listening...')}</span>
+          )}
         </>
       );
     }
@@ -79,9 +132,21 @@ export const MiniSubtitleBar: React.FC<Props> = ({
       return (
         <>
           <span className="mini-tag mini-tag-neutral">ORIG</span>
-          <span className={latestEN?.text ? 'mini-caption' : 'mini-caption-muted'}>
-            {latestEN?.text || t('Đang lắng nghe...', 'Listening...')}
-          </span>
+          {latestEN?.text ? (
+            <div ref={viewportRef} className="mini-caption-viewport">
+              <div key={latestEN.id} className="mini-caption-flow mini-caption-turn">
+                <SmoothStreamingText
+                  entryId={latestEN.id}
+                  text={latestEN.text}
+                  isFinal={latestEN.isFinal}
+                  enabled={enableSmoothStreaming}
+                  onRevealProgress={scrollCaptionToTail}
+                />
+              </div>
+            </div>
+          ) : (
+            <span className="mini-caption-muted">{t('Đang lắng nghe...', 'Listening...')}</span>
+          )}
         </>
       );
     }
@@ -93,7 +158,17 @@ export const MiniSubtitleBar: React.FC<Props> = ({
       return (
         <>
           <span className="mini-tag mini-tag-accent">{range}</span>
-          <span className="mini-caption">{joined}</span>
+          <div ref={viewportRef} className="mini-caption-viewport">
+            <div key={latestNote.id} className="mini-caption-flow mini-caption-turn">
+              <SmoothStreamingText
+                entryId={latestNote.id}
+                text={joined}
+                isFinal={latestNote.isFinal}
+                enabled={enableSmoothStreaming}
+                onRevealProgress={scrollCaptionToTail}
+              />
+            </div>
+          </div>
         </>
       );
     }
@@ -155,9 +230,7 @@ export const MiniSubtitleBar: React.FC<Props> = ({
               <Square size={9} />
             </button>
           )}
-          <span className="elapsed-mono" style={{ fontSize: 11 }}>
-            {formatElapsedSeconds(elapsedSeconds)}
-          </span>
+          <MiniElapsedLabel />
 
           <div className="mini-tabs" role="tablist">
             <button
@@ -228,4 +301,5 @@ export const MiniSubtitleBar: React.FC<Props> = ({
       <div className="mini-reading-band">{renderReadingContent()}</div>
     </div>
   );
-};
+});
+MiniSubtitleBar.displayName = 'MiniSubtitleBar';

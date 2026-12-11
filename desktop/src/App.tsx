@@ -30,30 +30,78 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [s.isMiniMode, s.setWindowMode]);
 
+  const handleExpandFull = React.useCallback(() => {
+    void s.setWindowMode(false);
+  }, [s.setWindowMode]);
+
+  const handleToggleMiniHide = React.useCallback(() => {
+    s.updateSettings({ hideFromScreenShare: !s.settings.hideFromScreenShare });
+  }, [s.settings.hideFromScreenShare, s.updateSettings]);
+
+  const handleCycleMiniOpacity = React.useCallback(() => {
+    const cur = s.settings.miniOpacity;
+    const next = cur > 0.75 ? 0.6 : cur > 0.48 ? 0.35 : 0.85;
+    s.updateSettings({ miniOpacity: next });
+  }, [s.settings.miniOpacity, s.updateSettings]);
+
+  const handleStartCapture = React.useCallback(() => {
+    void s.startCapture();
+  }, [s.startCapture]);
+
+  const handleStopCapture = React.useCallback(() => {
+    void s.stopCapture();
+  }, [s.stopCapture]);
+
+  const handleRefreshSources = React.useCallback(() => {
+    void s.refreshAudioSources();
+  }, [s.refreshAudioSources]);
+
+  const handleToggleMic = React.useCallback(() => {
+    void s.toggleMicrophone();
+  }, [s.toggleMicrophone]);
+
+  const handleToggleAlwaysOnTop = React.useCallback(() => {
+    s.updateSettings({ fullModeAlwaysOnTop: !s.settings.fullModeAlwaysOnTop });
+  }, [s.settings.fullModeAlwaysOnTop, s.updateSettings]);
+
+  const handleOpenMinutes = React.useCallback(() => {
+    void s.openMinutesSheet();
+  }, [s.openMinutesSheet]);
+
+  const handleOpenMiniMode = React.useCallback(() => {
+    void s.setWindowMode(true);
+  }, [s.setWindowMode]);
+
+  const handleOpenClearConfirm = React.useCallback(() => {
+    setShowClearConfirm(true);
+  }, []);
+
+  const handleOpenSettings = React.useCallback(() => {
+    s.setIsSettingsOpen(true);
+  }, [s.setIsSettingsOpen]);
+
+  const handleExportSessionMarkdown = React.useCallback(() => {
+    void s.exportSessionMarkdown();
+  }, [s.exportSessionMarkdown]);
+
   if (s.isMiniMode) {
     return (
       <MiniSubtitleBar
         isCapturing={s.isCapturing}
-        elapsedSeconds={s.elapsedSeconds}
         targetLanguageCode={s.settings.targetLanguageCode}
         enableLiveTranslation={s.settings.enableLiveTranslation}
+        enableSmoothStreaming={s.settings.enableSmoothStreaming}
         hideFromScreenShare={s.settings.hideFromScreenShare}
         miniOpacity={s.settings.miniOpacity}
         enTranscripts={s.enTranscripts}
         viTranscripts={s.viTranscripts}
         summaryNotes={s.summaryNotes}
         stageSummaries={s.stageSummaries}
-        onToggleHideFromScreenShare={() =>
-          s.updateSettings({ hideFromScreenShare: !s.settings.hideFromScreenShare })
-        }
-        onCycleOpacity={() => {
-          const cur = s.settings.miniOpacity;
-          const next = cur > 0.75 ? 0.6 : cur > 0.48 ? 0.35 : 0.85;
-          s.updateSettings({ miniOpacity: next });
-        }}
-        onStart={() => void s.startCapture()}
-        onStop={() => void s.stopCapture()}
-        onExpandFull={() => void s.setWindowMode(false)}
+        onToggleHideFromScreenShare={handleToggleMiniHide}
+        onCycleOpacity={handleCycleMiniOpacity}
+        onStart={handleStartCapture}
+        onStop={handleStopCapture}
+        onExpandFull={handleExpandFull}
         t={s.t}
       />
     );
@@ -77,25 +125,21 @@ export const App: React.FC = () => {
       <TopControlBar
         platformOS={s.platformOS}
         isCapturing={s.isCapturing}
-        audioLevel={s.audioLevel}
-        elapsedSeconds={s.elapsedSeconds}
         audioSources={s.audioSources}
         selectedSourceID={s.selectedSourceID}
         onSelectSource={s.setSelectedSourceID}
-        onRefreshSources={() => void s.refreshAudioSources()}
+        onRefreshSources={handleRefreshSources}
         captureMicrophone={s.settings.captureMicrophone}
-        onToggleMicrophone={() => void s.toggleMicrophone()}
+        onToggleMicrophone={handleToggleMic}
         fullModeAlwaysOnTop={s.settings.fullModeAlwaysOnTop}
-        onToggleAlwaysOnTop={() =>
-          s.updateSettings({ fullModeAlwaysOnTop: !s.settings.fullModeAlwaysOnTop })
-        }
-        onStart={() => void s.startCapture()}
-        onStop={() => void s.stopCapture()}
-        onOpenMinutes={() => void s.openMinutesSheet()}
-        onOpenMiniMode={() => void s.setWindowMode(true)}
+        onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
+        onStart={handleStartCapture}
+        onStop={handleStopCapture}
+        onOpenMinutes={handleOpenMinutes}
+        onOpenMiniMode={handleOpenMiniMode}
         canClear={canClear}
-        onClearSession={() => setShowClearConfirm(true)}
-        onOpenSettings={() => s.setIsSettingsOpen(true)}
+        onClearSession={handleOpenClearConfirm}
+        onOpenSettings={handleOpenSettings}
         t={s.t}
       />
 
@@ -133,6 +177,7 @@ export const App: React.FC = () => {
         targetLanguageCode={s.settings.targetLanguageCode}
         translationDomainID={s.settings.translationDomainID}
         enableLiveTranslation={s.settings.enableLiveTranslation}
+        enableSmoothStreaming={s.settings.enableSmoothStreaming}
         summaryIntervalSeconds={s.settings.summaryIntervalSeconds}
         enTranscripts={s.enTranscripts}
         viTranscripts={s.viTranscripts}
@@ -147,7 +192,7 @@ export const App: React.FC = () => {
         onChangeDomain={s.changeDomain}
         onToggleLiveTranslation={s.applyLiveTranslationToggle}
         onSendQuestion={s.sendQuestion}
-        onExportSessionMarkdown={() => void s.exportSessionMarkdown()}
+        onExportSessionMarkdown={handleExportSessionMarkdown}
       />
 
       <SettingsModal

@@ -18,7 +18,7 @@ import {
   TRANSLATION_DOMAINS,
 } from '../models/domains';
 import { LOCALIZATION_CATALOG } from '../models/localizationCatalog';
-import { effectiveSummaryDomainID } from '../models/settings';
+import { createDefaultSettings, effectiveSummaryDomainID } from '../models/settings';
 import {
   DEFAULT_MINUTES_MODEL,
   DEFAULT_SUMMARY_MODEL,
@@ -53,6 +53,19 @@ import {
   ReconnectAudioBuffer,
 } from '../services/liveClients';
 import { exportDOCX, exportPDF } from '../services/minutesExporter';
+import {
+  buildGraphemeStepOffsets,
+  computeAdaptiveMsPerChar,
+  createSmoothRevealState,
+  getSmoothDisplayedText,
+  isSmoothRevealCaughtUp,
+  splitGraphemes,
+  splitLongLiveTranscript,
+  stepSmoothReveal,
+  syncSmoothRevealTarget,
+  tokenizeForSmoothReveal,
+} from '../services/smoothText';
+import { telemetryStore } from '../services/telemetryStore';
 
 describe('geminiProtocol', () => {
   it('builds WebSocket and REST URLs cleanly', () => {
@@ -597,5 +610,161 @@ describe('LiveSummaryClient, Refiner & QuestionCoach AUDIO modality fallback', (
     } finally {
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
     }
+  });
+});
+
+describe('SmoothText Pacer, TelemetryStore & Settings', () => {
+  it('preserves Vietnamese diacritic grapheme clusters and attaches trailing whitespace', () => {
+    const graphemes = splitGraphemes('Và phong tiếng Việt mượt');
+    const offsets = buildGraphemeStepOffsets(graphemes);
+    const steps: string[] = [];
+    let prev = 0;
+    for (const end of offsets) {
+      steps.push(graphemes.slice(prev, end).join(''));
+      prev = end;
+    }
+    expect(steps.slice(0, 4)).toEqual(['V', 'à ', 'p', 'h']);
+    expect(steps.join('')).toBe('Và phong tiếng Việt mượt');
+
+    // Word tokenizer remains intact for Refiner word-prefix matching and CJK
+    const viTokens = tokenizeForSmoothReveal('Xin chào, hệ thống hoạt động tốt!');
+    expect(viTokens).toEqual(['Xin ', 'chào, ', 'hệ ', 'thống ', 'hoạt ', 'động ', 'tốt!']);
+    const cjkTokens = tokenizeForSmoothReveal('今日は会議を始めます。');
+    expect(cjkTokens.length).toBeGreaterThanOrEqual(4);
+    expect(cjkTokens.join('')).toBe('今日は会議を始めます。');
+  });
+
+  it('scales adaptive ms/char curve, blends EMA arrival rate, and flushes on final', () => {
+    expect(computeAdaptiveMsPerChar(6, false, null)).toBe(52);
+    expect(computeAdaptiveMsPerChar(20, false, null)).toBe(40);
+    expect(computeAdaptiveMsPerChar(45, false, null)).toBe(28);
+    expect(computeAdaptiveMsPerChar(85, false, null)).toBe(19);
+    expect(computeAdaptiveMsPerChar(20, true, null)).toBeLessThanOrEqual(24);
+    expect(computeAdaptiveMsPerChar(180, false, null) * 180).toBeLessThanOrEqual(1600);
+
+    // EMA blending keeps pace smooth across slow speech (~55ms/char)
+    const emaBlended = computeAdaptiveMsPerChar(10, false, 55);
+    expect(emaBlended).toBeGreaterThan(52);
+    expect(emaBlended).toBeLessThanOrEqual(72);
+  });
+
+  it('emits first grapheme at t=0, tracks EMA, never snaps across chunks, and handles smoothReplace/split', () => {
+    let state = createSmoothRevealState('', false);
+    state = syncSmoothRevealTarget(state, 'Một hai ba bốn', { nowMs: 1000 });
+    expect(getSmoothDisplayedText(state)).toBe('');
+
+    // Pre-seeded carry allows first grapheme to appear immediately at t=0 (16ms tick)
+    const tick0 = stepSmoothReveal(state, 16, false);
+    state = tick0.state;
+    expect(tick0.newlyRevealed).toBe('M');
+    expect(tick0.isCaughtUp).toBe(false);
+
+    // Extend while streaming with nowMs: updates EMA and preserves displayed offset
+    state = syncSmoothRevealTarget(state, 'Một hai ba bốn năm sáu', { nowMs: 1600 });
+    expect(getSmoothDisplayedText(state)).toBe('M');
+    expect(state.observedMsPerChar).not.toBeNull();
+
+    // Drain remaining graphemes under final flush
+    for (let i = 0; i < 40 && !isSmoothRevealCaughtUp(state); i += 1) {
+      state = stepSmoothReveal(state, 50, true).state;
+    }
+    expect(isSmoothRevealCaughtUp(state)).toBe(true);
+    expect(getSmoothDisplayedText(state)).toBe('Một hai ba bốn năm sáu');
+
+    // Regression: append new chunk after catching up MUST NOT snap
+    let multi = createSmoothRevealState('', false);
+    multi = syncSmoothRevealTarget(multi, 'Xin chào', { nowMs: 2000 });
+    for (let i = 0; i < 15 && !isSmoothRevealCaughtUp(multi); i += 1) {
+      multi = stepSmoothReveal(multi, 50, true).state;
+    }
+    expect(isSmoothRevealCaughtUp(multi)).toBe(true);
+    expect(getSmoothDisplayedText(multi)).toBe('Xin chào');
+
+    multi = syncSmoothRevealTarget(multi, 'Xin chào các bạn hôm nay', { nowMs: 2600 });
+    expect(isSmoothRevealCaughtUp(multi)).toBe(false);
+    expect(getSmoothDisplayedText(multi)).toBe('Xin chào');
+
+    const nextTick = stepSmoothReveal(multi, 60, false);
+    multi = nextTick.state;
+    expect(nextTick.newlyRevealed).toBe(' c');
+    expect(getSmoothDisplayedText(multi)).toBe('Xin chào c');
+    expect(isSmoothRevealCaughtUp(multi)).toBe(false);
+
+    // Prefix shrink (after paragraph split) clamps cleanly without re-typing
+    const shrunk = syncSmoothRevealTarget(
+      createSmoothRevealState('Đoạn một kết thúc. Đoạn hai mới', true),
+      'Đoạn một kết thúc.'
+    );
+    expect(isSmoothRevealCaughtUp(shrunk)).toBe(true);
+    expect(getSmoothDisplayedText(shrunk)).toBe('Đoạn một kết thúc.');
+
+    // smoothReplace preserves shared leading words and glides refined tail grapheme-by-grapheme
+    let refined = createSmoothRevealState('Chúng ta cần check site', true);
+    refined = syncSmoothRevealTarget(refined, 'Chúng ta cần kiểm tra địa điểm', {
+      smoothReplace: true,
+    });
+    expect(isSmoothRevealCaughtUp(refined)).toBe(false);
+    expect(getSmoothDisplayedText(refined)).toBe('Chúng ta cần ');
+    const refTick = stepSmoothReveal(refined, 16, false);
+    expect(refTick.newlyRevealed).toBe('ki');
+    expect(refTick.isCaughtUp).toBe(false);
+
+    // Placeholder replacement starts fresh from "" when zero leading words match
+    let placeholder = createSmoothRevealState('Đang dịch chuẩn theo ngữ cảnh...', true);
+    placeholder = syncSmoothRevealTarget(placeholder, 'Tôi đồng ý với kế hoạch này.', {
+      smoothReplace: true,
+    });
+    expect(isSmoothRevealCaughtUp(placeholder)).toBe(false);
+    expect(getSmoothDisplayedText(placeholder)).toBe('');
+  });
+
+  it('splits long live transcript paragraphs cleanly at sentence boundaries or whitespace', () => {
+    expect(splitLongLiveTranscript('Câu ngắn dưới ngưỡng.')).toBeNull();
+
+    const twoSentences =
+      'Chúng ta đang xem xét lại toàn bộ phần đèn LED mới trên mẫu xe CX5 thế hệ năm nay với nhiều chi tiết thiết kế thể thao rất nổi bật và sắc nét hơn hẳn đời trước đó rất nhiều. Ngoài ra cụm đèn sau cũng đang kéo dài thêm';
+    const sentenceSplit = splitLongLiveTranscript(twoSentences);
+    expect(sentenceSplit).not.toBeNull();
+    expect(sentenceSplit?.completed.endsWith('rất nhiều.')).toBe(true);
+    expect(sentenceSplit?.remainder).toBe('Ngoài ra cụm đèn sau cũng đang kéo dài thêm');
+
+    const runOn = Array.from({ length: 70 }, (_, i) => `word${i}`).join(' ');
+    const hardSplit = splitLongLiveTranscript(runOn);
+    expect(hardSplit).not.toBeNull();
+    expect(hardSplit!.completed.length).toBeLessThanOrEqual(305);
+    expect(hardSplit!.remainder).toBeTruthy();
+  });
+
+  it('notifies telemetry subscribers independently for audioLevel and elapsedSeconds', () => {
+    let audioCalls = 0;
+    let elapsedCalls = 0;
+    const unsubAudio = telemetryStore.subscribeAudioLevel(() => {
+      audioCalls += 1;
+    });
+    const unsubElapsed = telemetryStore.subscribeElapsedSeconds(() => {
+      elapsedCalls += 1;
+    });
+
+    try {
+      telemetryStore.setAudioLevel(0.12);
+      telemetryStore.setAudioLevel(0.45);
+      expect(audioCalls).toBe(2);
+      expect(elapsedCalls).toBe(0);
+      expect(telemetryStore.getAudioLevel()).toBeCloseTo(0.45, 3);
+
+      telemetryStore.setElapsedSeconds(15);
+      expect(elapsedCalls).toBe(1);
+      expect(audioCalls).toBe(2);
+      expect(telemetryStore.getElapsedSeconds()).toBe(15);
+    } finally {
+      unsubAudio();
+      unsubElapsed();
+      telemetryStore.setAudioLevel(0);
+      telemetryStore.setElapsedSeconds(0);
+    }
+  });
+
+  it('defaults enableSmoothStreaming to true', () => {
+    expect(createDefaultSettings().enableSmoothStreaming).toBe(true);
   });
 });

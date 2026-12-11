@@ -383,6 +383,22 @@ export const SettingsModal: React.FC<Props> = ({
               />
             </label>
 
+            <label
+              className="field-row"
+              style={{ cursor: 'pointer' }}
+              title={t(
+                'Nhả từng từ tự nhiên thay vì bật cả đoạn từ Gemini Live, tự tăng tốc khi hàng đợi dài.',
+                'Smooths out batch text from Gemini Live by revealing words progressively with adaptive catch-up.'
+              )}
+            >
+              <span>{t('Hiển thị chữ mượt từng từ (Adaptive Smooth Reveal)', 'Smooth word-by-word text reveal (Adaptive)')}</span>
+              <input
+                type="checkbox"
+                checked={settings.enableSmoothStreaming}
+                onChange={(e) => onUpdate({ enableSmoothStreaming: e.target.checked })}
+              />
+            </label>
+
             <div className="field-row">
               <span>
                 {t('Độ mờ nền cửa sổ chính:', 'Main window opacity:')}{' '}

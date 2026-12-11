@@ -273,17 +273,8 @@ struct ContentView: View {
             .fixedSize(horizontal: true, vertical: false)
             .help(viewModel.isRunning ? t("Dừng phiên dịch hiện tại", "Stop the active session") : t("Bắt đầu thu âm và dịch trực tiếp", "Start capturing & translating live audio"))
 
-            HStack(spacing: 7) {
-                Text(formatElapsed(viewModel.elapsedSeconds))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(viewModel.isRunning ? StudioTheme.inkPrimary : StudioTheme.inkMuted)
-                    .frame(minWidth: 42, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                AcousticLevelBars(level: viewModel.audioLevel, isRunning: viewModel.isRunning)
-            }
-            .help(t("Thời lượng & mức âm thanh đầu vào", "Session elapsed time & audio input level"))
+            SessionTelemetryView(telemetry: viewModel.telemetry, isRunning: viewModel.isRunning)
+                .help(t("Thời lượng & mức âm thanh đầu vào", "Session elapsed time & audio input level"))
 
             Rectangle()
                 .fill(StudioTheme.hairline)
@@ -785,81 +776,19 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(20)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(entries) { entry in
-                                transcriptRow(entry: entry, isPrimaryTrack: isPrimaryTrack)
-                                    .id(entry.id)
-                            }
-                        }
-                    }
-                    .onChange(of: entries.last?.text) {
-                        guard autoScroll.wrappedValue, let lastID = entries.last?.id else { return }
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo(lastID, anchor: .bottom)
-                        }
-                    }
-                }
+                TranscriptColumnScrollList(
+                    entries: entries,
+                    isPrimaryTrack: isPrimaryTrack,
+                    enableContextRefiner: settings.enableContextRefiner,
+                    enableSmoothStreaming: settings.enableSmoothStreaming,
+                    isTransparent: isTransparent,
+                    textShadow: textShadow,
+                    lang: lang,
+                    autoScroll: autoScroll
+                )
             }
         }
         .background(surface.opacity(bgAlpha))
-    }
-
-    private func transcriptRow(entry: TranscriptEntry, isPrimaryTrack: Bool) -> some View {
-        let isLiveStreaming = !entry.isFinal
-        let showRefinedBadge = isPrimaryTrack && entry.isFinal && entry.isRefined
-        let showDraftBadge = isPrimaryTrack && entry.isFinal && !entry.isRefined && settings.enableContextRefiner
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.timestampFormatter.string(from: entry.timestamp))
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(isLiveStreaming ? StudioTheme.accentEmerald : StudioTheme.inkMuted)
-
-                    if showRefinedBadge {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(StudioTheme.accentTealBright.opacity(0.85))
-                            .help(t("Đã chuẩn hóa theo ngữ cảnh cuộc họp", "Refined with meeting context"))
-                    } else if showDraftBadge {
-                        Text(t("Nháp", "Draft"))
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(StudioTheme.inkMuted.opacity(0.8))
-                            .help(t("Bản dịch nháp tức thời — đang chuẩn hóa...", "Instant draft translation — refining..."))
-                    }
-                }
-                .frame(width: 56, alignment: .leading)
-                .padding(.top, 2)
-
-                Text(entry.text)
-                    .font(.system(size: isPrimaryTrack ? 14.5 : 13.5, weight: .regular))
-                    .lineSpacing(isPrimaryTrack ? 4 : 3)
-                    .foregroundStyle(
-                        isPrimaryTrack
-                            ? (entry.isRefined ? StudioTheme.inkPrimary : StudioTheme.inkPrimary.opacity(0.92))
-                            : (isLiveStreaming ? StudioTheme.inkPrimary : StudioTheme.inkSecondary)
-                    )
-                    .shadow(color: textShadow, radius: 1.5, y: 1)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(isLiveStreaming ? StudioTheme.accentEmerald.opacity(0.07) : Color.clear)
-            .overlay(alignment: .leading) {
-                if isLiveStreaming {
-                    Rectangle()
-                        .fill(StudioTheme.accentEmerald)
-                        .frame(width: 2.5)
-                }
-            }
-
-            Rectangle()
-                .fill(StudioTheme.rowDivider)
-                .frame(height: 1)
-        }
     }
 
     // MARK: - Bottom Context Summary Drawer
@@ -1030,28 +959,13 @@ struct ContentView: View {
                         .padding(16)
                 }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(viewModel.summaryNotes) { note in
-                                summaryNoteRow(note)
-                                    .id(note.id)
-                            }
-                        }
-                    }
-                    .onChange(of: viewModel.summaryNotes.count) {
-                        guard autoScrollSummary, let lastID = viewModel.summaryNotes.last?.id else { return }
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo(lastID, anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: viewModel.summaryNotes.last?.rawText) {
-                        guard autoScrollSummary, let lastID = viewModel.summaryNotes.last?.id else { return }
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo(lastID, anchor: .bottom)
-                        }
-                    }
-                }
+                SummaryNotesScrollList(
+                    summaryNotes: viewModel.summaryNotes,
+                    enableSmoothStreaming: settings.enableSmoothStreaming,
+                    textShadow: textShadow,
+                    lang: lang,
+                    autoScroll: $autoScrollSummary
+                )
             }
         }
         .background(StudioTheme.summarySurface.opacity(bgAlpha))
@@ -1152,78 +1066,6 @@ struct ContentView: View {
             }
         }
     }
-
-    private func summaryNoteRow(_ note: SummaryNote) -> some View {
-        let isStreaming = !note.isFinal
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(note.timeRangeLabel)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(isStreaming ? StudioTheme.accentEmerald : StudioTheme.accentTealBright)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color(hex: 0x113334, alpha: 0.95))
-                        )
-                        .fixedSize()
-
-                    Text(Self.timestampFormatter.string(from: note.createdAt))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(StudioTheme.inkSecondary)
-                        .shadow(color: textShadow, radius: 1.5, y: 1)
-                        .padding(.leading, 2)
-                }
-                .frame(width: 106, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    if note.bullets.isEmpty {
-                        Text(note.rawText.isEmpty ? t("Đang trích xuất ý chính...", "Extracting key points...") : note.rawText)
-                            .font(.system(size: 13))
-                            .foregroundStyle(StudioTheme.inkSecondary)
-                            .shadow(color: textShadow, radius: 1.5, y: 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        ForEach(Array(note.bullets.enumerated()), id: \.offset) { _, bullet in
-                            HStack(alignment: .top, spacing: 8) {
-                                Circle()
-                                    .fill(isStreaming ? StudioTheme.accentEmerald : StudioTheme.accentTealBright)
-                                    .frame(width: 5, height: 5)
-                                    .padding(.top, 6)
-
-                                Text(bullet)
-                                    .font(.system(size: 13.5, weight: .regular))
-                                    .foregroundStyle(StudioTheme.inkPrimary)
-                                    .shadow(color: textShadow, radius: 1.5, y: 1)
-                                    .lineSpacing(3.5)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(isStreaming ? StudioTheme.accentEmerald.opacity(0.06) : Color.clear)
-            .overlay(alignment: .leading) {
-                if isStreaming {
-                    Rectangle()
-                        .fill(StudioTheme.accentEmerald)
-                        .frame(width: 2.5)
-                }
-            }
-
-            Rectangle()
-                .fill(StudioTheme.rowDivider)
-                .frame(height: 1)
-        }
-    }
-
-    // MARK: - Spoken Question Coach Chat Column
 
     private var questionCoachPanel: some View {
         VStack(spacing: 0) {
@@ -1394,12 +1236,24 @@ struct ContentView: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    Text(msg.text.isEmpty ? t("Đang tạo câu hỏi theo ngữ cảnh...", "Drafting question from context...") : msg.text)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(msg.text.isEmpty ? StudioTheme.inkMuted : StudioTheme.inkPrimary)
-                        .lineSpacing(3.5)
-                        .textSelection(.enabled)
+                    if msg.text.isEmpty {
+                        Text(t("Đang tạo câu hỏi theo ngữ cảnh...", "Drafting question from context..."))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(StudioTheme.inkMuted)
+                            .lineSpacing(3.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        SmoothStreamingTextView(
+                            entryID: msg.id,
+                            text: msg.text,
+                            isFinal: !msg.isStreaming,
+                            enabled: settings.enableSmoothStreaming,
+                            font: .system(size: 12.5),
+                            lineSpacing: 3.5,
+                            foregroundColor: StudioTheme.inkPrimary
+                        )
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
                     if !msg.text.isEmpty && !msg.isStreaming {
                         Button {
@@ -1664,5 +1518,310 @@ private struct PaneResizeDivider: View {
                 }
             }
             .zIndex(5)
+    }
+}
+
+private struct TranscriptColumnScrollList: View {
+    let entries: [TranscriptEntry]
+    let isPrimaryTrack: Bool
+    let enableContextRefiner: Bool
+    let enableSmoothStreaming: Bool
+    let isTransparent: Bool
+    let textShadow: Color
+    let lang: AppLanguage
+    @Binding var autoScroll: Bool
+
+    @State private var lastScrollAt: CFAbsoluteTime = 0
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(entries) { entry in
+                        let rowScrollTrigger: (() -> Void)? = (!entry.isFinal && autoScroll)
+                            ? { scrollToBottomThrottled(proxy: proxy, targetID: entry.id) }
+                            : nil
+                        TranscriptRowView(
+                            entry: entry,
+                            isPrimaryTrack: isPrimaryTrack,
+                            enableContextRefiner: enableContextRefiner,
+                            enableSmoothStreaming: enableSmoothStreaming,
+                            isTransparent: isTransparent,
+                            textShadow: textShadow,
+                            lang: lang,
+                            onRevealProgress: rowScrollTrigger
+                        )
+                        .equatable()
+                        .id(entry.id)
+                    }
+                }
+            }
+            .onChange(of: entries.count) {
+                guard autoScroll, let lastID = entries.last?.id else { return }
+                scrollToBottomThrottled(proxy: proxy, targetID: lastID)
+            }
+            .onChange(of: entries.last?.text) {
+                guard autoScroll, let lastID = entries.last?.id else { return }
+                scrollToBottomThrottled(proxy: proxy, targetID: lastID)
+            }
+        }
+    }
+
+    private func scrollToBottomThrottled(proxy: ScrollViewProxy, targetID: UUID) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastScrollAt >= 0.09 else { return }
+        lastScrollAt = now
+        withAnimation(.easeOut(duration: 0.14)) {
+            proxy.scrollTo(targetID, anchor: .bottom)
+        }
+    }
+}
+
+private struct TranscriptRowView: View, Equatable {
+    let entry: TranscriptEntry
+    let isPrimaryTrack: Bool
+    let enableContextRefiner: Bool
+    let enableSmoothStreaming: Bool
+    let isTransparent: Bool
+    let textShadow: Color
+    let lang: AppLanguage
+    var onRevealProgress: (() -> Void)?
+
+    private static let timestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    static func == (lhs: TranscriptRowView, rhs: TranscriptRowView) -> Bool {
+        lhs.entry == rhs.entry
+            && lhs.isPrimaryTrack == rhs.isPrimaryTrack
+            && lhs.enableContextRefiner == rhs.enableContextRefiner
+            && lhs.enableSmoothStreaming == rhs.enableSmoothStreaming
+            && lhs.isTransparent == rhs.isTransparent
+            && lhs.lang == rhs.lang
+    }
+
+    var body: some View {
+        let isLiveStreaming = !entry.isFinal
+        let showRefinedBadge = isPrimaryTrack && entry.isFinal && entry.isRefined
+        let showDraftBadge = isPrimaryTrack && entry.isFinal && !entry.isRefined && enableContextRefiner
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.timestampFormatter.string(from: entry.timestamp))
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isLiveStreaming ? StudioTheme.accentEmerald : StudioTheme.inkMuted)
+
+                    if showRefinedBadge {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(StudioTheme.accentTealBright.opacity(0.85))
+                            .help(lang.text("Đã chuẩn hóa theo ngữ cảnh cuộc họp", "Refined with meeting context"))
+                    } else if showDraftBadge {
+                        Text(lang.text("Nháp", "Draft"))
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(StudioTheme.inkMuted.opacity(0.8))
+                            .help(lang.text("Bản dịch nháp tức thời — đang chuẩn hóa...", "Instant draft translation — refining..."))
+                    }
+                }
+                .frame(width: 56, alignment: .leading)
+                .padding(.top, 2)
+
+                SmoothStreamingTextView(
+                    entryID: entry.id,
+                    text: entry.text,
+                    isFinal: entry.isFinal,
+                    isRefined: entry.isRefined,
+                    enabled: enableSmoothStreaming,
+                    font: .system(size: isPrimaryTrack ? 14.5 : 13.5, weight: .regular),
+                    lineSpacing: isPrimaryTrack ? 4 : 3,
+                    foregroundColor: isPrimaryTrack
+                        ? (entry.isRefined ? StudioTheme.inkPrimary : StudioTheme.inkPrimary.opacity(0.92))
+                        : (isLiveStreaming ? StudioTheme.inkPrimary : StudioTheme.inkSecondary),
+                    shadowColor: textShadow,
+                    shadowRadius: 1.5,
+                    onRevealProgress: onRevealProgress
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(isLiveStreaming ? StudioTheme.accentEmerald.opacity(0.07) : Color.clear)
+            .overlay(alignment: .leading) {
+                if isLiveStreaming {
+                    Rectangle()
+                        .fill(StudioTheme.accentEmerald)
+                        .frame(width: 2.5)
+                }
+            }
+
+            Rectangle()
+                .fill(StudioTheme.rowDivider)
+                .frame(height: 1)
+        }
+    }
+}
+
+private struct SummaryNotesScrollList: View {
+    let summaryNotes: [SummaryNote]
+    let enableSmoothStreaming: Bool
+    let textShadow: Color
+    let lang: AppLanguage
+    @Binding var autoScroll: Bool
+
+    @State private var lastScrollAt: CFAbsoluteTime = 0
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(summaryNotes) { note in
+                        let scrollTrigger: (() -> Void)? = (!note.isFinal && autoScroll)
+                            ? { scrollToBottomThrottled(proxy: proxy, targetID: note.id) }
+                            : nil
+                        SummaryNoteRowView(
+                            note: note,
+                            enableSmoothStreaming: enableSmoothStreaming,
+                            textShadow: textShadow,
+                            lang: lang,
+                            onRevealProgress: scrollTrigger
+                        )
+                        .equatable()
+                        .id(note.id)
+                    }
+                }
+            }
+            .onChange(of: summaryNotes.count) {
+                guard autoScroll, let lastID = summaryNotes.last?.id else { return }
+                scrollToBottomThrottled(proxy: proxy, targetID: lastID)
+            }
+            .onChange(of: summaryNotes.last?.rawText) {
+                guard autoScroll, let lastID = summaryNotes.last?.id else { return }
+                scrollToBottomThrottled(proxy: proxy, targetID: lastID)
+            }
+        }
+    }
+
+    private func scrollToBottomThrottled(proxy: ScrollViewProxy, targetID: UUID) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastScrollAt >= 0.09 else { return }
+        lastScrollAt = now
+        withAnimation(.easeOut(duration: 0.14)) {
+            proxy.scrollTo(targetID, anchor: .bottom)
+        }
+    }
+}
+
+private struct SummaryNoteRowView: View, Equatable {
+    let note: SummaryNote
+    let enableSmoothStreaming: Bool
+    let textShadow: Color
+    let lang: AppLanguage
+    var onRevealProgress: (() -> Void)?
+
+    private static let timestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    static func == (lhs: SummaryNoteRowView, rhs: SummaryNoteRowView) -> Bool {
+        lhs.note == rhs.note
+            && lhs.enableSmoothStreaming == rhs.enableSmoothStreaming
+            && lhs.lang == rhs.lang
+    }
+
+    var body: some View {
+        let isStreaming = !note.isFinal
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(note.timeRangeLabel)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isStreaming ? StudioTheme.accentEmerald : StudioTheme.accentTealBright)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color(hex: 0x113334, alpha: 0.95))
+                        )
+                        .fixedSize()
+
+                    Text(Self.timestampFormatter.string(from: note.createdAt))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(StudioTheme.inkSecondary)
+                        .shadow(color: textShadow, radius: 1.5, y: 1)
+                        .padding(.leading, 2)
+                }
+                .frame(width: 106, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    if note.bullets.isEmpty {
+                        if !note.rawText.isEmpty && isStreaming {
+                            SmoothStreamingTextView(
+                                entryID: note.id,
+                                text: note.rawText,
+                                isFinal: false,
+                                enabled: enableSmoothStreaming,
+                                font: .system(size: 13),
+                                lineSpacing: 3.5,
+                                foregroundColor: StudioTheme.inkSecondary,
+                                shadowColor: textShadow,
+                                shadowRadius: 1.5,
+                                onRevealProgress: onRevealProgress
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(note.rawText.isEmpty ? lang.text("Đang trích xuất ý chính...", "Extracting key points...") : note.rawText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(StudioTheme.inkSecondary)
+                                .shadow(color: textShadow, radius: 1.5, y: 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        ForEach(Array(note.bullets.enumerated()), id: \.offset) { idx, bullet in
+                            HStack(alignment: .top, spacing: 8) {
+                                Circle()
+                                    .fill(isStreaming ? StudioTheme.accentEmerald : StudioTheme.accentTealBright)
+                                    .frame(width: 5, height: 5)
+                                    .padding(.top, 6)
+
+                                SmoothStreamingTextView(
+                                    entryKey: "\(note.id.uuidString)-b\(idx)",
+                                    text: bullet,
+                                    isFinal: note.isFinal,
+                                    enabled: enableSmoothStreaming,
+                                    font: .system(size: 13.5, weight: .regular),
+                                    lineSpacing: 3.5,
+                                    foregroundColor: StudioTheme.inkPrimary,
+                                    shadowColor: textShadow,
+                                    shadowRadius: 1.5,
+                                    onRevealProgress: onRevealProgress
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(isStreaming ? StudioTheme.accentEmerald.opacity(0.06) : Color.clear)
+            .overlay(alignment: .leading) {
+                if isStreaming {
+                    Rectangle()
+                        .fill(StudioTheme.accentEmerald)
+                        .frame(width: 2.5)
+                }
+            }
+
+            Rectangle()
+                .fill(StudioTheme.rowDivider)
+                .frame(height: 1)
+        }
     }
 }

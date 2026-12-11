@@ -40,6 +40,8 @@ import {
 } from '../services/liveClients';
 import { exportDOCX, exportPDF } from '../services/minutesExporter';
 import { PlatformBridge } from '../services/platformBridge';
+import { splitLongLiveTranscript } from '../services/smoothText';
+import { telemetryStore } from '../services/telemetryStore';
 
 function uid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -74,8 +76,6 @@ export function useMeetingSession() {
   const [selectedSourceID, setSelectedSourceID] = useState<string>('system-all');
 
   const [isCapturing, setIsCapturing] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -391,11 +391,27 @@ export function useMeetingSession() {
 
     translate.onInputTranscript = (chunk) => {
       lastChunkMsRef.current = Date.now();
+      let splitFinalizedEN: TranscriptEntry | null = null;
       setEnTranscripts((prev) => {
         const last = prev[prev.length - 1];
         if (last && !last.isFinal) {
-          const updated = { ...last, text: appendStreamingText(last.text, chunk) };
-          return [...prev.slice(0, -1), updated];
+          const joined = appendStreamingText(last.text, chunk);
+          const split = splitLongLiveTranscript(joined);
+          if (split) {
+            splitFinalizedEN = { ...last, text: split.completed, isFinal: true };
+            const nextRows = [...prev.slice(0, -1), splitFinalizedEN];
+            if (split.remainder) {
+              nextRows.push({
+                id: uid(),
+                timestampMs: Date.now(),
+                text: split.remainder,
+                isFinal: false,
+                isRefined: false,
+              });
+            }
+            return nextRows;
+          }
+          return [...prev.slice(0, -1), { ...last, text: joined }];
         }
         return [
           ...prev,
@@ -408,6 +424,10 @@ export function useMeetingSession() {
           },
         ];
       });
+      if (splitFinalizedEN) {
+        const captured = splitFinalizedEN;
+        setTimeout(() => enqueueRefineIfNeeded(captured), 60);
+      }
       scheduleAutoSave();
     };
 
@@ -420,9 +440,31 @@ export function useMeetingSession() {
       setViTranscripts((prev) => {
         const last = prev[prev.length - 1];
         if (last && !last.isFinal) {
+          const joined = appendStreamingText(last.text, chunk);
+          const split = splitLongLiveTranscript(joined);
+          if (split) {
+            const finalizedVI: TranscriptEntry = {
+              ...last,
+              text: split.completed,
+              isFinal: true,
+              linkedENID: last.linkedENID ?? linkedEnId,
+            };
+            const nextRows = [...prev.slice(0, -1), finalizedVI];
+            if (split.remainder) {
+              nextRows.push({
+                id: uid(),
+                timestampMs: Date.now(),
+                text: split.remainder,
+                isFinal: false,
+                isRefined: false,
+                linkedENID: linkedEnId,
+              });
+            }
+            return nextRows;
+          }
           const updated = {
             ...last,
-            text: appendStreamingText(last.text, chunk),
+            text: joined,
             linkedENID: last.linkedENID ?? linkedEnId,
           };
           return [...prev.slice(0, -1), updated];
@@ -597,7 +639,7 @@ export function useMeetingSession() {
         translateClientRef.current?.sendAudioChunk(pcm16Base64);
       });
       const u2 = await PlatformBridge.onAudioLevel(({ level }) => {
-        setAudioLevel(level);
+        telemetryStore.setAudioLevel(level);
       });
       const u3 = await PlatformBridge.onAudioError(({ message }) => {
         setErrorBanner(message);
@@ -690,7 +732,7 @@ export function useMeetingSession() {
     const timer = setInterval(() => {
       const start = sessionStartMsRef.current ?? Date.now();
       const sec = Math.max(0, Math.floor((Date.now() - start) / 1000));
-      setElapsedSeconds(sec);
+      telemetryStore.setElapsedSeconds(sec);
 
       // Finalize open streaming turn after 1.6s of inactivity
       if (Date.now() - lastChunkMsRef.current > 1600) {
@@ -753,7 +795,7 @@ export function useMeetingSession() {
     lastSummaryTickSecRef.current = 0;
     activeSummaryNoteIDRef.current = null;
     lastSummarizedNoteCountRef.current = 0;
-    setElapsedSeconds(0);
+    telemetryStore.setElapsedSeconds(0);
 
     try {
       translateClientRef.current?.connect({
@@ -801,14 +843,14 @@ export function useMeetingSession() {
   const stopCapture = useCallback(async () => {
     const endSec = sessionStartMsRef.current
       ? Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000))
-      : elapsedSeconds;
+      : telemetryStore.getElapsedSeconds();
 
     if (endSec > lastSummaryTickSecRef.current && !activeSummaryNoteIDRef.current) {
       triggerIntervalSummary(endSec);
     }
 
     setIsCapturing(false);
-    setAudioLevel(0);
+    telemetryStore.setAudioLevel(0);
     await PlatformBridge.stopAudioCapture();
     translateClientRef.current?.disconnect();
     refinerClientRef.current?.disconnect();
@@ -817,7 +859,7 @@ export function useMeetingSession() {
     }
     await persistAutoSaveNow();
     void refreshSavedSessions();
-  }, [elapsedSeconds, persistAutoSaveNow, refreshSavedSessions, triggerIntervalSummary]);
+  }, [persistAutoSaveNow, refreshSavedSessions, triggerIntervalSummary]);
 
   const clearSession = useCallback(() => {
     summaryClientRef.current?.disconnect();
@@ -826,7 +868,7 @@ export function useMeetingSession() {
     setSummaryNotes([]);
     setStageSummaries([]);
     setQuestionMessages([]);
-    setElapsedSeconds(0);
+    telemetryStore.setElapsedSeconds(0);
     lastSummaryTickSecRef.current = 0;
     activeSummaryNoteIDRef.current = null;
     lastSummarizedNoteCountRef.current = 0;
@@ -1100,7 +1142,7 @@ export function useMeetingSession() {
       const endedAtMs = parsedFromHistory ? parsedFromHistory.endedAtMs : Date.now();
       const durationSeconds = parsedFromHistory
         ? parsedFromHistory.durationSeconds
-        : elapsedSeconds;
+        : telemetryStore.getElapsedSeconds();
       const targetLanguageCode = parsedFromHistory
         ? parsedFromHistory.targetLanguageCode
         : cur.targetLanguageCode;
@@ -1186,7 +1228,6 @@ export function useMeetingSession() {
     }
   }, [
     audioSources,
-    elapsedSeconds,
     f,
     minutesAttendeesInput,
     minutesTitleInput,
@@ -1258,8 +1299,6 @@ export function useMeetingSession() {
     setSelectedSourceID,
     refreshAudioSources,
     isCapturing,
-    audioLevel,
-    elapsedSeconds,
     errorBanner,
     setErrorBanner,
     statusNotice,

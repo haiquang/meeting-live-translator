@@ -1282,4 +1282,130 @@ final class CoreTests: XCTestCase {
         )
         XCTAssertFalse(generalPrompt.contains("Software Engineering"))
     }
+
+    func testSmoothTextTokenizerAndPacerBehavior() {
+        let chars = Array("Và phong tiếng Việt mượt")
+        let stepOffsets = SmoothTextPacer.buildGraphemeStepOffsets(chars)
+        var steps: [String] = []
+        var prev = 0
+        for end in stepOffsets {
+            steps.append(String(chars[prev..<end]))
+            prev = end
+        }
+        XCTAssertEqual(Array(steps.prefix(4)), ["V", "à ", "p", "h"])
+        XCTAssertEqual(steps.joined(), "Và phong tiếng Việt mượt")
+
+        let viTokens = SmoothTextTokenizer.tokenize("Xin chào, hệ thống hoạt động tốt!")
+        XCTAssertEqual(viTokens, ["Xin ", "chào, ", "hệ ", "thống ", "hoạt ", "động ", "tốt!"])
+
+        let cjkTokens = SmoothTextTokenizer.tokenize("今日は会議を始めます。")
+        XCTAssertGreaterThanOrEqual(cjkTokens.count, 4)
+        XCTAssertEqual(cjkTokens.joined(), "今日は会議を始めます。")
+
+        XCTAssertEqual(SmoothTextPacer.adaptiveMsPerChar(backlog: 6, isFinal: false), 52.0)
+        XCTAssertEqual(SmoothTextPacer.adaptiveMsPerChar(backlog: 20, isFinal: false), 40.0)
+        XCTAssertEqual(SmoothTextPacer.adaptiveMsPerChar(backlog: 45, isFinal: false), 28.0)
+        XCTAssertEqual(SmoothTextPacer.adaptiveMsPerChar(backlog: 85, isFinal: false), 19.0)
+        XCTAssertLessThanOrEqual(SmoothTextPacer.adaptiveMsPerChar(backlog: 20, isFinal: true), 24.0)
+
+        let emaBlended = SmoothTextPacer.adaptiveMsPerChar(backlog: 10, isFinal: false, observedMsPerChar: 55.0)
+        XCTAssertGreaterThan(emaBlended, 52.0)
+        XCTAssertLessThanOrEqual(emaBlended, 72.0)
+
+        var pacer = SmoothTextPacer(initialText: "", showImmediately: false)
+        pacer.syncTarget("Một hai ba bốn", nowMs: 1000.0)
+        XCTAssertEqual(pacer.displayedCount, 0)
+
+        // Pre-seeded carry allows first grapheme immediately on tick 0 (16ms)
+        let first = pacer.step(deltaMs: 16.0, isFinal: false)
+        XCTAssertEqual(first.newlyRevealed, "M")
+        XCTAssertFalse(first.isCaughtUp)
+
+        pacer.syncTarget("Một hai ba bốn năm sáu", nowMs: 1600.0)
+        XCTAssertEqual(pacer.displayedText, "M")
+        XCTAssertNotNil(pacer.observedMsPerChar)
+
+        for _ in 0..<40 where !pacer.isCaughtUp {
+            pacer.step(deltaMs: 50.0, isFinal: true)
+        }
+        XCTAssertTrue(pacer.isCaughtUp)
+        XCTAssertEqual(pacer.displayedText, "Một hai ba bốn năm sáu")
+
+        // Regression: appending chunk after catching up MUST NOT snap due to trailing space change
+        var multi = SmoothTextPacer(initialText: "", showImmediately: false)
+        multi.syncTarget("Xin chào", nowMs: 2000.0)
+        for _ in 0..<15 where !multi.isCaughtUp {
+            multi.step(deltaMs: 50.0, isFinal: true)
+        }
+        XCTAssertTrue(multi.isCaughtUp)
+        XCTAssertEqual(multi.displayedText, "Xin chào")
+
+        multi.syncTarget("Xin chào các bạn hôm nay", nowMs: 2600.0)
+        XCTAssertFalse(multi.isCaughtUp)
+        XCTAssertEqual(multi.displayedText, "Xin chào")
+
+        let nextTick = multi.step(deltaMs: 60.0, isFinal: false)
+        XCTAssertEqual(nextTick.newlyRevealed, " c")
+        XCTAssertEqual(multi.displayedText, "Xin chào c")
+        XCTAssertFalse(multi.isCaughtUp)
+
+        // Prefix shrink (after paragraph split) clamps cleanly
+        var shrunk = SmoothTextPacer(initialText: "Đoạn một kết thúc. Đoạn hai mới", showImmediately: true)
+        shrunk.syncTarget("Đoạn một kết thúc.")
+        XCTAssertTrue(shrunk.isCaughtUp)
+        XCTAssertEqual(shrunk.displayedText, "Đoạn một kết thúc.")
+
+        // smoothReplace preserves shared leading words and glides refined tail grapheme-by-grapheme
+        var refined = SmoothTextPacer(initialText: "Chúng ta cần check site", showImmediately: true)
+        refined.syncTarget("Chúng ta cần kiểm tra địa điểm", smoothReplace: true)
+        XCTAssertFalse(refined.isCaughtUp)
+        XCTAssertEqual(refined.displayedText, "Chúng ta cần ")
+        let refTick = refined.step(deltaMs: 16.0, isFinal: false)
+        XCTAssertEqual(refTick.newlyRevealed, "ki")
+        XCTAssertFalse(refTick.isCaughtUp)
+
+        // Placeholder replacement starts fresh when zero leading words match
+        var placeholder = SmoothTextPacer(initialText: "Đang dịch chuẩn theo ngữ cảnh...", showImmediately: true)
+        placeholder.syncTarget("Tôi đồng ý với kế hoạch này.", smoothReplace: true)
+        XCTAssertFalse(placeholder.isCaughtUp)
+        XCTAssertEqual(placeholder.displayedText, "")
+
+        // TranscriptParagraphSplitter splits cleanly on sentence boundary (>= 190 chars) and hard wraps (>= 340 chars)
+        XCTAssertNil(TranscriptParagraphSplitter.splitIfNeeded("Câu ngắn."))
+
+        let twoSentences = "Chúng ta đang xem xét lại toàn bộ phần đèn LED mới trên mẫu xe CX5 thế hệ năm nay với nhiều chi tiết thiết kế thể thao rất nổi bật và sắc nét hơn hẳn đời trước đó rất nhiều. Ngoài ra cụm đèn sau cũng đang kéo dài thêm"
+        let sentSplit = TranscriptParagraphSplitter.splitIfNeeded(twoSentences)
+        XCTAssertNotNil(sentSplit)
+        XCTAssertEqual(sentSplit?.completed.hasSuffix("rất nhiều."), true)
+        XCTAssertEqual(sentSplit?.remainder, "Ngoài ra cụm đèn sau cũng đang kéo dài thêm")
+
+        let runOn = (0..<70).map { "word\($0)" }.joined(separator: " ")
+        let hardSplit = TranscriptParagraphSplitter.splitIfNeeded(runOn)
+        XCTAssertNotNil(hardSplit)
+        XCTAssertLessThanOrEqual(hardSplit?.completed.count ?? 999, 305)
+        XCTAssertNotNil(hardSplit?.remainder)
+    }
+
+    @MainActor
+    func testAppSettingsEnableSmoothStreamingAndTelemetryStore() {
+        let suiteName = "CoreTests.SmoothStreaming.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertTrue(settings.enableSmoothStreaming)
+        settings.enableSmoothStreaming = false
+
+        let reloaded = AppSettings(defaults: defaults)
+        XCTAssertFalse(reloaded.enableSmoothStreaming)
+
+        let store = MeetingTelemetryStore()
+        store.audioLevel = 0.42
+        XCTAssertEqual(store.audioLevel, 0.42, accuracy: 0.001)
+        XCTAssertEqual(store.elapsedSeconds, 0)
+
+        store.elapsedSeconds = 95
+        XCTAssertEqual(store.elapsedSeconds, 95)
+        XCTAssertEqual(store.audioLevel, 0.42, accuracy: 0.001)
+    }
 }

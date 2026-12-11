@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.3] - 2026-12-11
+
+Nâng cấp trải nghiệm hiển thị chữ chảy mượt liên tục, tự bám nhịp nói và giảm tải khung hình trên cả **macOS**, **Windows** và **Ubuntu**.
+
+### Cải tiến & Sửa lỗi
+
+- **Chữ chảy mượt liên tục (Transcript, Dịch, Tóm tắt, Gợi ý câu hỏi & Mini View):** Hiển thị từng ký tự nguyên dấu kèm dải mờ dần ở đuôi câu và bộ đệm tự cân chỉnh theo nhịp nói thực tế; giữ nguyên phần mở đầu trùng khớp khi chuẩn hóa lại câu dịch và hiện ngay ký tự đầu ở Tóm tắt.
+- **Tự ngắt đoạn gọn & cuộn mượt khi họp dài:** Tự tách đoạn hội thoại dài thành các khối 3–5 dòng, cô lập phần vẽ thanh âm lượng và đồng hồ khỏi danh sách chữ, thêm nút **Mới nhất** khi cuộn xem lại trên Windows/Ubuntu và cho phép chế độ Mini tự trượt theo đuôi câu.
+- **Tùy chọn Bật/Tắt trong Cài đặt:** Thêm công tắc bật hoặc tắt chế độ hiển thị chữ mượt trong phần Cài đặt (mặc định bật) cho cả 8 ngôn ngữ giao diện.
+- Chi tiết release notes xem tại [docs/releases/v0.3.3.md](docs/releases/v0.3.3.md).
+
 ## [0.3.2] - 2026-12-11
 
 Bản vá khắc phục lỗi Tóm tắt trực tiếp, Tinh chỉnh bản dịch và Gợi ý câu hỏi trên Windows & Ubuntu, cải thiện độ ổn định âm thanh micro và làm gọn gói phát hành Ubuntu.
