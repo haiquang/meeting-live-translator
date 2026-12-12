@@ -1,6 +1,6 @@
 [package]
 name = "meeting_live_translator_desktop"
-version = "0.3.4"
+version = "0.3.5"
 description = "Real-time AI meeting transcription, translation, summary & minutes assistant (Windows & Ubuntu Edition)"
 authors = ["Hai Quang"]
 license = "GPL-3.0"

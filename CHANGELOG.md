@@ -2,6 +2,16 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.5] - 2026-12-12
+
+Bổ sung tính năng đồng bộ Biên bản, Transcript & Bản dịch lên **Google Drive** và thiết kế lại cửa sổ **Cài đặt 5 tab** trên cả **macOS**, **Windows** và **Ubuntu**.
+
+### Tính năng mới & Cải tiến
+
+- **Đồng bộ Google Drive (mặc định tắt, 1 chạm kết nối):** Đăng nhập Google qua OAuth 2.0 + PKCE (phạm vi tối thiểu `drive.file`, hỗ trợ Client ID tích hợp sẵn lẫn cấu hình riêng), tự tạo cây thư mục `<Thư mục chính>/<YYYYMMDD>/` (mặc định `Summary`), đặt tên file theo tiền tố ngày giờ + tiêu đề Biên bản (`yyyyMMdd_HHmm - <Tiêu đề>`), tự động đồng bộ đúng phiên vừa tạo Biên bản xong (Transcript/Dịch `.md` + Biên bản `.docx`/`.pdf`/`.md`), kèm nút **Đẩy lên Drive** và **Mở trên Drive** trong cửa sổ Biên bản.
+- **Giao diện Cài đặt mới phân 5 tab:** Chia 5 nhóm (*Chung & API*, *Dịch & Tóm tắt*, *Mô hình AI*, *Lưu trữ & Drive*, *Hiển thị*) kèm chấm trạng thái API Key / Google Drive, điều hướng gọn và đầy đủ 8 ngôn ngữ.
+- Chi tiết release notes xem tại [docs/releases/v0.3.5.md](docs/releases/v0.3.5.md).
+
 ## [0.3.4] - 2026-12-12
 
 Bổ sung bộ công cụ chủ động kiểm soát nội dung Tóm tắt và Biên bản cuộc họp trên cả **macOS**, **Windows** và **Ubuntu**.

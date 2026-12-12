@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 APP_NAME="MeetingLiveTranslator"
 BUNDLE_ID="com.quangnguyen.meeting-live-translator"
-APP_VERSION="${APP_VERSION:-0.3.4}"
+APP_VERSION="${APP_VERSION:-0.3.5}"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"

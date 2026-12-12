@@ -1,4 +1,4 @@
-# Meeting Live Translator (`v0.3.4`)
+# Meeting Live Translator (`v0.3.5`)
 
 Ứng dụng desktop đa nền tảng cho **macOS** (`SwiftUI` + `ScreenCaptureKit`), **Windows** (`Tauri v2` + WASAPI Loopback) và **Ubuntu / Linux** (`Tauri v2` + PipeWire / PulseAudio Monitor) sử dụng Gemini Live API để ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh ảo hay đưa bot vào phòng họp.
 
@@ -27,7 +27,7 @@
 +------------------------------------------------------------------------------+
 ```
 
-## Tính năng nổi bật (`v0.3.4`)
+## Tính năng nổi bật (`v0.3.5`)
 
 - **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn, và **Tạm dừng / Tiếp tục** giữa phiên khi nghỉ giải lao hoặc trao đổi riêng tư.
 - **Bố cục 4 vùng rõ ràng:**
@@ -41,6 +41,8 @@
 - **8 ngôn ngữ giao diện ứng dụng:** Chuyển đổi tức thì giao diện app giữa `Tiếng Việt`, `English`, `中文 (简体)`, `日本語`, `한국어`, `Français`, `Español`, `Deutsch` hoặc theo ngôn ngữ hệ thống macOS (tách biệt với ngôn ngữ dịch cuộc họp).
 - **Chọn mô hình AI linh hoạt trong Cài đặt:** Lựa chọn trực tiếp model Dịch, Tóm tắt và Biên bản từ danh sách có sẵn (hoặc nhập Custom Model ID).
 - **Bền bỉ cho cuộc họp dài, tự khôi phục sau Sleep & Tự động lưu `.md`:** Tự xoay vòng phiên kết nối, tự động khôi phục thu âm và API sau khi tắt màn hình / ngủ máy, và tự động lưu biên bản Markdown (`.md`) vào `~/Documents/MeetingLiveTranslator/Sessions/`.
+- **Đồng bộ Google Drive (mặc định tắt, 1 chạm kết nối):** Kết nối trực tiếp tài khoản Google Drive qua OAuth 2.0 + PKCE (phạm vi tối thiểu `drive.file`), tự động tạo thư mục `<Thư mục chính>/<YYYYMMDD>/` (mặc định `Summary`), đặt tên file theo tiền tố ngày giờ + tiêu đề biên bản (`yyyyMMdd_HHmm - <Tiêu đề>`), tự đẩy đúng cuộc họp vừa tạo Biên bản xong (Transcript/Dịch `.md` + Biên bản `.docx`/`.pdf`/`.md`), kèm nút **Đẩy lên Drive** và **Mở trên Drive**.
+- **Giao diện Cài đặt mới 5 tab gọn gàng:** Sidebar 5 nhóm trực quan (*Chung & API*, *Dịch & Tóm tắt*, *Mô hình AI*, *Lưu trữ & Drive*, *Hiển thị*) đồng bộ trên cả macOS, Windows và Ubuntu.
 - **Chế độ kép `Full Mode` ↔ `Mini PiP Mode` (`⌘⇧M`):**
   - *Full Mode:* Mặc định không ghim nổi để `Cmd+Tab` thoải mái; có thể chỉnh độ trong suốt nền độc lập (`55%–100%`) mà nút bấm và chữ vẫn sắc nét.
   - *Mini PiP Mode:* Thanh phụ đề nổi gọn nhẹ (`EN` + bản dịch tách bạch), kéo thả tự do phía trên màn hình họp.
@@ -99,7 +101,7 @@ Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên
 
 ## Lịch sử phiên bản
 
-- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.4.md](docs/releases/v0.3.4.md), [docs/releases/v0.3.3.md](docs/releases/v0.3.3.md), [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.5.md](docs/releases/v0.3.5.md), [docs/releases/v0.3.4.md](docs/releases/v0.3.4.md), [docs/releases/v0.3.3.md](docs/releases/v0.3.3.md), [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
 ## Code Signing Policy
 
