@@ -10,6 +10,8 @@
   --text-secondary: #98a2b3;
   --text-muted: #667085;
   --accent-indigo: #5e7cff;
+  --accent-teal: #0f766e;
+  --accent-teal-bright: #14b8a6;
   --accent-emerald: #10b981;
   --accent-amber: #f59e0b;
   --accent-red: #ef4444;
@@ -1020,6 +1022,278 @@ textarea {
   resize: vertical;
   font-family: ui-monospace, 'SFMono-Regular', monospace;
   font-size: 12px;
+}
+
+.field-input,
+.field-textarea {
+  caret-color: var(--accent-teal-bright);
+  transition: border-color 150ms ease;
+}
+
+.field-input:focus-visible,
+.field-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent-teal-bright);
+}
+
+/* Tabbed Settings Shell (Operate Mode — Dark Studio Ink) */
+.modal-card-settings {
+  max-width: 780px;
+  height: 580px;
+  max-height: 88vh;
+}
+
+.settings-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.settings-sidebar {
+  width: 206px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px;
+  background: var(--bg-chrome);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.settings-tablist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.settings-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.settings-tab-btn:focus-visible {
+  outline: 2px solid var(--accent-teal-bright);
+  outline-offset: -2px;
+}
+
+.settings-tab-btn.is-active {
+  background: rgba(15, 118, 110, 0.24);
+  border-color: rgba(20, 184, 166, 0.34);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.settings-tab-icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.settings-tab-btn.is-active .settings-tab-icon {
+  color: var(--accent-teal-bright);
+}
+
+.settings-tab-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.settings-tab-dot-ok {
+  background: var(--accent-emerald);
+}
+
+.settings-tab-dot-warn {
+  background: var(--accent-amber);
+}
+
+.settings-sidebar-caption {
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-pane-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-pane-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-pane-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.settings-divider {
+  height: 1px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.settings-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-teal-bright);
+}
+
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.settings-toggle-row.is-disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.settings-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.settings-input-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-mono-value {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-teal-bright);
+}
+
+.settings-path-box {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-chrome);
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.settings-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-chrome);
+}
+
+.settings-help-text {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .modal-card-settings {
+    height: 90vh;
+  }
+
+  .settings-shell {
+    flex-direction: column;
+  }
+
+  .settings-sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 8px 10px;
+  }
+
+  .settings-tablist {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+  }
+
+  .settings-tab-btn {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .settings-sidebar-caption {
+    display: none;
+  }
 }
 
 /* Rendered Markdown inside Meeting Minutes preview */

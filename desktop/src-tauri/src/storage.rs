@@ -178,3 +178,45 @@ pub fn reveal_in_file_manager(file_path: String) -> Result<(), String> {
     let _ = p;
     Ok(())
 }
+
+fn gdrive_tokens_path() -> Result<PathBuf, String> {
+    let base = dirs::config_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+        .ok_or_else(|| "Cannot resolve user config directory".to_string())?;
+    Ok(base.join("MeetingLiveTranslator").join("gdrive-tokens.json"))
+}
+
+#[tauri::command]
+pub fn save_gdrive_tokens(json: String) -> Result<(), String> {
+    let path = gdrive_tokens_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
+    }
+    fs::write(&path, json.as_bytes()).map_err(|e| format!("Failed to store Google Drive tokens: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn load_gdrive_tokens() -> Result<Option<String>, String> {
+    let path = gdrive_tokens_path()?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read Google Drive tokens: {e}"))?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+pub fn delete_gdrive_tokens() -> Result<(), String> {
+    let path = gdrive_tokens_path()?;
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("Failed to remove Google Drive tokens: {e}"))?;
+    }
+    Ok(())
+}

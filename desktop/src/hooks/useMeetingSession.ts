@@ -33,6 +33,14 @@ import {
 } from '../services/formatters';
 import { GeminiMinutesClient } from '../services/geminiMinutesClient';
 import {
+  DRIVE_MINUTES_MIME_TYPES,
+  GoogleDriveClient,
+  GoogleDriveFileNaming,
+  GoogleDriveOAuthConfig,
+  GoogleDriveSyncFilePayload,
+  selectedGoogleDriveMinutesFormats,
+} from '../services/googleDriveClient';
+import {
   LiveQuestionCoachClient,
   LiveSummaryClient,
   LiveTranslateClient,
@@ -106,6 +114,13 @@ export function useMeetingSession() {
   const [minutesStatusMessage, setMinutesStatusMessage] = useState('');
   const [minutesErrorMessage, setMinutesErrorMessage] = useState<string | null>(null);
   const [minutesUsedModel, setMinutesUsedModel] = useState<string | null>(null);
+  const [isGoogleDriveConnected, setIsGoogleDriveConnected] = useState(false);
+  const [googleDriveEmail, setGoogleDriveEmail] = useState('');
+  const [isConnectingGoogleDrive, setIsConnectingGoogleDrive] = useState(false);
+  const [isSyncingGoogleDrive, setIsSyncingGoogleDrive] = useState(false);
+  const [googleDriveSyncNotice, setGoogleDriveSyncNotice] = useState<string | null>(null);
+  const [googleDriveSyncError, setGoogleDriveSyncError] = useState<string | null>(null);
+  const [lastGoogleDriveFolderURL, setLastGoogleDriveFolderURL] = useState<string | null>(null);
 
   // Refs synced for async callbacks
   const isCapturingRef = useRef(false);
@@ -125,6 +140,14 @@ export function useMeetingSession() {
   const lastSummarizedNoteCountRef = useRef(0);
   const lastChunkMsRef = useRef<number>(Date.now());
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isGoogleDriveConnectedRef = useRef(false);
+  const isSyncingGoogleDriveRef = useRef(false);
+  const activeMinutesMetaRef = useRef<{
+    startedAtMs: number;
+    targetLanguageCode: string;
+    title: string;
+    historyFilePath: string | null;
+  } | null>(null);
 
   enRef.current = enTranscripts;
   viRef.current = viTranscripts;
@@ -133,6 +156,7 @@ export function useMeetingSession() {
   questionsRef.current = questionMessages;
   isCapturingRef.current = isCapturing;
   isPausedRef.current = isPaused;
+  isGoogleDriveConnectedRef.current = isGoogleDriveConnected;
 
   // Live service clients
   const translateClientRef = useRef<LiveTranslateClient | null>(null);
@@ -140,12 +164,14 @@ export function useMeetingSession() {
   const refinerClientRef = useRef<LiveTranslationRefinerClient | null>(null);
   const questionClientRef = useRef<LiveQuestionCoachClient | null>(null);
   const minutesClientRef = useRef<GeminiMinutesClient | null>(null);
+  const googleDriveClientRef = useRef<GoogleDriveClient | null>(null);
 
   if (!translateClientRef.current) translateClientRef.current = new LiveTranslateClient();
   if (!summaryClientRef.current) summaryClientRef.current = new LiveSummaryClient();
   if (!refinerClientRef.current) refinerClientRef.current = new LiveTranslationRefinerClient();
   if (!questionClientRef.current) questionClientRef.current = new LiveQuestionCoachClient();
   if (!minutesClientRef.current) minutesClientRef.current = new GeminiMinutesClient();
+  if (!googleDriveClientRef.current) googleDriveClientRef.current = new GoogleDriveClient();
 
   const uiLanguage = useMemo(
     () => resolveConcreteLanguage(settings.appLanguageCode),
@@ -274,6 +300,11 @@ export function useMeetingSession() {
         return next;
       });
       await refreshAudioSources();
+      const existingTokens = await googleDriveClientRef.current?.loadTokens();
+      if (active && existingTokens) {
+        setIsGoogleDriveConnected(true);
+        setGoogleDriveEmail(existingTokens.connectedEmail ?? '');
+      }
     })();
 
     if (typeof window !== 'undefined' && window.location.search.includes('preview=1')) {
@@ -1231,6 +1262,9 @@ export function useMeetingSession() {
   const selectHistorySession = useCallback(async (filePath: string | null) => {
     setSelectedMinutesHistoryFilePath(filePath);
     setMinutesErrorMessage(null);
+    setGoogleDriveSyncError(null);
+    setGoogleDriveSyncNotice(null);
+    setLastGoogleDriveFolderURL(null);
     if (!filePath) return;
     const match =
       savedSessions.find((s) => s.filePath === filePath) ??
@@ -1238,7 +1272,15 @@ export function useMeetingSession() {
     if (match?.existingMinutesPath) {
       try {
         const existing = await PlatformBridge.readTextFile(match.existingMinutesPath);
-        if (existing.trim()) setMinutesMarkdown(existing);
+        if (existing.trim()) {
+          setMinutesMarkdown(existing);
+          activeMinutesMetaRef.current = {
+            startedAtMs: match.startedAtMs || match.modifiedAtMs,
+            targetLanguageCode: settingsRef.current.targetLanguageCode,
+            title: '',
+            historyFilePath: match.filePath,
+          };
+        }
       } catch {
         // ignore missing minutes preview
       }
@@ -1306,10 +1348,11 @@ export function useMeetingSession() {
 
     try {
       let parsedFromHistory: ParsedSavedMeeting | null = null;
+      let historyRawMarkdown = '';
       if (selectedMinutesHistoryFilePath) {
-        const mdText = await PlatformBridge.readTextFile(selectedMinutesHistoryFilePath);
+        historyRawMarkdown = await PlatformBridge.readTextFile(selectedMinutesHistoryFilePath);
         parsedFromHistory = MeetingHistoryParser.parseMarkdown(
-          mdText,
+          historyRawMarkdown,
           selectedMinutesHistoryFilePath
         );
         if (!parsedFromHistory.hasUsableContent) {
@@ -1386,6 +1429,12 @@ export function useMeetingSession() {
       });
 
       const assembled = MeetingMinutesFormatter.assemble(metadata, res.text);
+      activeMinutesMetaRef.current = {
+        startedAtMs,
+        targetLanguageCode,
+        title: metadata.title,
+        historyFilePath: selectedMinutesHistoryFilePath,
+      };
       setMinutesMarkdown(assembled);
       setMinutesUsedModel(res.usedModel);
       setMinutesStatusMessage(
@@ -1407,6 +1456,28 @@ export function useMeetingSession() {
         t('Biên bản cuộc họp đã sẵn sàng', 'Meeting Minutes Ready'),
         minutesTitleInput.trim() || t('Nhấn để xem và xuất Word/PDF', 'Open window to review or export Word/PDF')
       );
+
+      if (cur.enableGoogleDriveSync && isGoogleDriveConnectedRef.current && assembled.trim()) {
+        const transcriptMD = selectedMinutesHistoryFilePath
+          ? historyRawMarkdown
+          : MeetingExportFormatter.markdown({
+              en: enRef.current,
+              vi: viRef.current,
+              summaryNotes: notesRef.current,
+              startedAtMs,
+              targetLanguageCode,
+              translationDomainID,
+              stageSummaries: stagesRef.current,
+              questionMessages: questionsRef.current,
+            });
+        void performSyncToGoogleDrive({
+          minutesMarkdown: assembled,
+          transcriptMarkdown: transcriptMD,
+          startedAtMs,
+          explicitTitle: metadata.title,
+          targetLanguageCode,
+        });
+      }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setMinutesErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1422,6 +1493,232 @@ export function useMeetingSession() {
     refreshSavedSessions,
     selectedMinutesHistoryFilePath,
     selectedSourceID,
+    t,
+  ]);
+
+  const performSyncToGoogleDrive = useCallback(
+    async (params: {
+      minutesMarkdown: string;
+      transcriptMarkdown: string;
+      startedAtMs: number;
+      explicitTitle: string;
+      targetLanguageCode: string;
+    }) => {
+      if (isSyncingGoogleDriveRef.current) return;
+      isSyncingGoogleDriveRef.current = true;
+      setIsSyncingGoogleDrive(true);
+      setGoogleDriveSyncError(null);
+      setGoogleDriveSyncNotice(
+        t(
+          'Đang đẩy biên bản và transcript lên Google Drive...',
+          'Syncing minutes and transcript to Google Drive...'
+        )
+      );
+
+      try {
+        const cur = settingsRef.current;
+        const isVI = params.targetLanguageCode.trim().toLowerCase().startsWith('vi');
+        const resolvedTitle = GoogleDriveFileNaming.resolveMeetingTitle(
+          params.explicitTitle,
+          params.minutesMarkdown,
+          isVI
+        );
+        const encoder = new TextEncoder();
+        const payloads: GoogleDriveSyncFilePayload[] = [];
+
+        if (params.transcriptMarkdown.trim()) {
+          payloads.push({
+            fileName: GoogleDriveFileNaming.transcriptFileName(
+              params.startedAtMs,
+              resolvedTitle,
+              isVI
+            ),
+            mimeType: 'text/markdown; charset=utf-8',
+            data: encoder.encode(params.transcriptMarkdown),
+          });
+        }
+
+        const formats = selectedGoogleDriveMinutesFormats(cur);
+        for (const fmt of formats) {
+          const fileName = GoogleDriveFileNaming.minutesFileName(
+            params.startedAtMs,
+            resolvedTitle,
+            fmt,
+            isVI
+          );
+          let bytes: Uint8Array;
+          if (fmt === 'docx') {
+            bytes = exportDOCX(params.minutesMarkdown, resolvedTitle);
+          } else if (fmt === 'pdf') {
+            bytes = await exportPDF(params.minutesMarkdown, resolvedTitle);
+          } else {
+            bytes = encoder.encode(params.minutesMarkdown);
+          }
+          payloads.push({
+            fileName,
+            mimeType: DRIVE_MINUTES_MIME_TYPES[fmt],
+            data: bytes,
+          });
+        }
+
+        const resolvedOAuth = GoogleDriveOAuthConfig.resolve(cur);
+        const result = await googleDriveClientRef.current!.syncFiles({
+          clientID: resolvedOAuth.clientID,
+          clientSecret: resolvedOAuth.clientSecret,
+          rootFolderName: cur.googleDriveRootFolderName,
+          rootFolderIDInput: cur.googleDriveRootFolderID,
+          meetingDateMs: params.startedAtMs,
+          files: payloads,
+        });
+
+        setLastGoogleDriveFolderURL(result.dayFolderURL);
+        setGoogleDriveSyncError(null);
+        setGoogleDriveSyncNotice(
+          f(
+            'Đã đồng bộ {0} file vào {1}/{2}',
+            'Synced {0} file(s) to {1}/{2}',
+            String(result.uploadedFileNames.length),
+            result.rootFolderName,
+            result.dayFolderName
+          )
+        );
+      } catch (err) {
+        setGoogleDriveSyncNotice(null);
+        setGoogleDriveSyncError(err instanceof Error ? err.message : String(err));
+      } finally {
+        isSyncingGoogleDriveRef.current = false;
+        setIsSyncingGoogleDrive(false);
+      }
+    },
+    [f, t]
+  );
+
+  const connectGoogleDrive = useCallback(async () => {
+    if (isConnectingGoogleDrive) return;
+    const cur = settingsRef.current;
+    const resolvedOAuth = GoogleDriveOAuthConfig.resolve(cur);
+    if (!resolvedOAuth.clientID) {
+      setGoogleDriveSyncError(
+        t(
+          'Vui lòng nhập Google OAuth Client ID trước khi kết nối.',
+          'Please enter your Google OAuth Client ID before connecting.'
+        )
+      );
+      return;
+    }
+
+    setIsConnectingGoogleDrive(true);
+    setGoogleDriveSyncError(null);
+    setGoogleDriveSyncNotice(
+      t(
+        'Đang mở trình duyệt để xác thực Google Drive...',
+        'Opening browser to authorize Google Drive...'
+      )
+    );
+    try {
+      const tokens = await googleDriveClientRef.current!.signIn(
+        resolvedOAuth.clientID,
+        resolvedOAuth.clientSecret,
+        resolvedOAuth.useFullScope
+      );
+      setIsGoogleDriveConnected(true);
+      setGoogleDriveEmail(tokens.connectedEmail ?? '');
+      setGoogleDriveSyncError(null);
+      setGoogleDriveSyncNotice(
+        t('Đã kết nối Google Drive thành công.', 'Connected to Google Drive.')
+      );
+    } catch (err) {
+      setGoogleDriveSyncNotice(null);
+      setGoogleDriveSyncError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsConnectingGoogleDrive(false);
+    }
+  }, [isConnectingGoogleDrive, t]);
+
+  const disconnectGoogleDrive = useCallback(async () => {
+    try {
+      await googleDriveClientRef.current?.disconnect();
+    } catch (err) {
+      setGoogleDriveSyncError(err instanceof Error ? err.message : String(err));
+    }
+    setIsGoogleDriveConnected(false);
+    setGoogleDriveEmail('');
+    setGoogleDriveSyncNotice(null);
+    setLastGoogleDriveFolderURL(null);
+  }, []);
+
+  const forceSyncCurrentMinutesToDrive = useCallback(async () => {
+    if (!minutesMarkdown.trim()) {
+      setGoogleDriveSyncError(
+        t(
+          'Chưa có nội dung biên bản để đẩy lên Google Drive.',
+          'No meeting minutes content available to sync to Google Drive.'
+        )
+      );
+      return;
+    }
+    if (!isGoogleDriveConnectedRef.current) {
+      setGoogleDriveSyncError(
+        t(
+          'Chưa kết nối tài khoản Google Drive. Hãy vào Cài đặt để đăng nhập.',
+          'Google Drive is not connected. Sign in from Settings first.'
+        )
+      );
+      return;
+    }
+
+    const cur = settingsRef.current;
+    const historyPath = selectedMinutesHistoryFilePath ?? activeMinutesMetaRef.current?.historyFilePath ?? null;
+    const historyMeta = historyPath
+      ? savedSessions.find((s) => s.filePath === historyPath) ??
+        (externalHistorySession?.filePath === historyPath ? externalHistorySession : null)
+      : null;
+
+    const startedAtMs =
+      activeMinutesMetaRef.current?.startedAtMs ??
+      historyMeta?.startedAtMs ??
+      sessionStartMsRef.current ??
+      Date.now();
+    const targetLanguageCode =
+      activeMinutesMetaRef.current?.targetLanguageCode ?? cur.targetLanguageCode;
+    const explicitTitle =
+      minutesTitleInput.trim() || activeMinutesMetaRef.current?.title || '';
+
+    let transcriptMD = '';
+    if (historyPath) {
+      try {
+        transcriptMD = await PlatformBridge.readTextFile(historyPath);
+      } catch {
+        transcriptMD = '';
+      }
+    }
+    if (!transcriptMD.trim()) {
+      transcriptMD = MeetingExportFormatter.markdown({
+        en: enRef.current,
+        vi: viRef.current,
+        summaryNotes: notesRef.current,
+        startedAtMs,
+        targetLanguageCode,
+        translationDomainID: cur.translationDomainID,
+        stageSummaries: stagesRef.current,
+        questionMessages: questionsRef.current,
+      });
+    }
+
+    await performSyncToGoogleDrive({
+      minutesMarkdown,
+      transcriptMarkdown: transcriptMD,
+      startedAtMs,
+      explicitTitle,
+      targetLanguageCode,
+    });
+  }, [
+    externalHistorySession,
+    minutesMarkdown,
+    minutesTitleInput,
+    performSyncToGoogleDrive,
+    savedSessions,
+    selectedMinutesHistoryFilePath,
     t,
   ]);
 
@@ -1531,6 +1828,16 @@ export function useMeetingSession() {
     cancelMinutesGeneration,
     exportMinutesFile,
     exportSessionMarkdown,
+    isGoogleDriveConnected,
+    googleDriveEmail,
+    isConnectingGoogleDrive,
+    isSyncingGoogleDrive,
+    googleDriveSyncNotice,
+    googleDriveSyncError,
+    lastGoogleDriveFolderURL,
+    connectGoogleDrive,
+    disconnectGoogleDrive,
+    forceSyncCurrentMinutesToDrive,
     startCapture,
     stopCapture,
     pauseCapture,

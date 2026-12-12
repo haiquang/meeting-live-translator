@@ -1540,4 +1540,123 @@ final class CoreTests: XCTestCase {
         vm.deleteSummaryNote(id: note1.id)
         XCTAssertEqual(vm.summaryNotes.map(\.id), [note2.id])
     }
+
+    func testGoogleDriveDefaultsAndFileNaming() {
+        let suiteName = "CoreTests.GoogleDrive.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertFalse(settings.enableGoogleDriveSync)
+        XCTAssertEqual(settings.googleDriveRootFolderName, "Summary")
+        XCTAssertEqual(settings.googleDriveRootFolderID, "")
+        XCTAssertFalse(settings.googleDriveUseFullScope)
+        XCTAssertTrue(settings.googleDriveSyncDocx)
+        XCTAssertFalse(settings.googleDriveSyncPdf)
+        XCTAssertFalse(settings.googleDriveSyncMarkdown)
+        XCTAssertEqual(settings.selectedGoogleDriveMinutesFormats, [.docx])
+
+        // Folder ID extraction from raw ID and Drive URLs
+        XCTAssertNil(GoogleDriveFileNaming.extractFolderID(from: "   "))
+        XCTAssertEqual(
+            GoogleDriveFileNaming.extractFolderID(from: "1AbCDefGhIJkLmNoPqRsTuVwXyZ_123"),
+            "1AbCDefGhIJkLmNoPqRsTuVwXyZ_123"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.extractFolderID(from: "https://drive.google.com/drive/folders/1AbCDefGhIJkLmNoPqRsTuVwXyZ_123?usp=sharing"),
+            "1AbCDefGhIJkLmNoPqRsTuVwXyZ_123"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.extractFolderID(from: "https://drive.google.com/drive/u/0/folders/1XyZ_9876543210abcd"),
+            "1XyZ_9876543210abcd"
+        )
+
+        // Daily folder & datetime prefix formatting
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 12
+        comps.hour = 9
+        comps.minute = 45
+        let tz = TimeZone(secondsFromGMT: 7 * 3600)!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let meetingDate = cal.date(from: comps)!
+
+        XCTAssertEqual(GoogleDriveFileNaming.dailyFolderName(for: meetingDate, timeZone: tz), "20261212")
+        XCTAssertEqual(GoogleDriveFileNaming.dateTimePrefix(for: meetingDate, timeZone: tz), "20261212_0945")
+
+        // Title resolution priority: explicit > markdown subject field > non-generic H1 > fallback
+        let mdWithSubject = "# BIÊN BẢN CUỘC HỌP\n**Chủ đề:** Họp chốt tiến độ API Q4 / Staging\n"
+        XCTAssertEqual(
+            GoogleDriveFileNaming.resolveMeetingTitle(explicitTitle: nil, minutesMarkdown: mdWithSubject, isVietnamese: true),
+            "Họp chốt tiến độ API Q4 Staging"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.resolveMeetingTitle(explicitTitle: "Sprint 12: Review & Demo?", minutesMarkdown: mdWithSubject, isVietnamese: true),
+            "Sprint 12 Review & Demo"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.resolveMeetingTitle(explicitTitle: "", minutesMarkdown: "# BIÊN BẢN CUỘC HỌP\n## I. Thông tin chung", isVietnamese: true),
+            "Cuộc họp"
+        )
+
+        // Exact generated filenames
+        XCTAssertEqual(
+            GoogleDriveFileNaming.transcriptFileName(startedAt: meetingDate, title: "Họp chốt API Q4", isVietnamese: true, timeZone: tz),
+            "20261212_0945 - Họp chốt API Q4 - Transcript & Dịch.md"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.minutesFileName(startedAt: meetingDate, title: "Họp chốt API Q4", format: .docx, isVietnamese: true, timeZone: tz),
+            "20261212_0945 - Họp chốt API Q4 - Biên bản.docx"
+        )
+        XCTAssertEqual(
+            GoogleDriveFileNaming.minutesFileName(startedAt: meetingDate, title: "API Kickoff", format: .pdf, isVietnamese: false, timeZone: tz),
+            "20261212_0945 - API Kickoff - Minutes.pdf"
+        )
+
+        // Query literal escaping & multipart payload
+        XCTAssertEqual(GoogleDriveFileNaming.escapeDriveQueryLiteral("Q4 'Sync' \\ test"), "Q4 \\'Sync\\' \\\\ test")
+        let multipart = GoogleDriveFileNaming.buildMultipartUploadBody(
+            metadataJSON: Data("{\"name\":\"a.md\"}".utf8),
+            mimeType: "text/markdown",
+            fileData: Data("hello".utf8),
+            boundary: "B123"
+        )
+        let multipartStr = String(data: multipart, encoding: .utf8) ?? ""
+        XCTAssertTrue(multipartStr.contains("--B123\r\nContent-Type: application/json"))
+        XCTAssertTrue(multipartStr.contains("hello\r\n--B123--"))
+
+        // PKCE & OAuth callback parser
+        let pkce = PKCEPair.generate()
+        XCTAssertGreaterThanOrEqual(pkce.codeVerifier.count, 40)
+        XCTAssertNotEqual(pkce.codeVerifier, pkce.codeChallenge)
+        let cb = OAuthCallbackResult.parse(requestLinePath: "/callback?code=abc%2F123&state=xyz")
+        XCTAssertEqual(cb.code, "abc/123")
+        XCTAssertEqual(cb.state, "xyz")
+        XCTAssertNil(cb.error)
+
+        // Built-in vs custom OAuth resolution
+        let resolvedBuiltIn = GoogleDriveOAuthConfig.resolve(
+            customClientID: "   ",
+            customClientSecret: "",
+            customUseFullScope: true,
+            builtIn: (clientID: "built-in-id.apps.googleusercontent.com", clientSecret: "built-in-sec")
+        )
+        XCTAssertEqual(resolvedBuiltIn.clientID, "built-in-id.apps.googleusercontent.com")
+        XCTAssertEqual(resolvedBuiltIn.clientSecret, "built-in-sec")
+        XCTAssertFalse(resolvedBuiltIn.isCustom)
+        XCTAssertFalse(resolvedBuiltIn.useFullScope)
+
+        let resolvedCustom = GoogleDriveOAuthConfig.resolve(
+            customClientID: "custom-id.apps.googleusercontent.com",
+            customClientSecret: "custom-sec",
+            customUseFullScope: true,
+            builtIn: (clientID: "built-in-id.apps.googleusercontent.com", clientSecret: "built-in-sec")
+        )
+        XCTAssertEqual(resolvedCustom.clientID, "custom-id.apps.googleusercontent.com")
+        XCTAssertEqual(resolvedCustom.clientSecret, "custom-sec")
+        XCTAssertTrue(resolvedCustom.isCustom)
+        XCTAssertTrue(resolvedCustom.useFullScope)
+    }
 }

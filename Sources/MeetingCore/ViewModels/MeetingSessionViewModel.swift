@@ -70,6 +70,13 @@ public final class MeetingSessionViewModel: ObservableObject {
     @Published public var isLoadingSavedSessions: Bool = false
     @Published public var selectedMinutesSourceID: String? = nil
     @Published public var activeMinutesSourceLabel: String? = nil
+    @Published public var isGoogleDriveConnected: Bool = false
+    @Published public var googleDriveEmail: String = ""
+    @Published public var isConnectingGoogleDrive: Bool = false
+    @Published public var isSyncingGoogleDrive: Bool = false
+    @Published public var googleDriveSyncNotice: String? = nil
+    @Published public var googleDriveSyncError: String? = nil
+    @Published public var lastGoogleDriveFolderURL: URL? = nil
     @Published public var errorBanner: String?
 
     public let settings: AppSettings
@@ -80,6 +87,7 @@ public final class MeetingSessionViewModel: ObservableObject {
     private let refinerClient = LiveTranslationRefinerClient()
     private let questionClient = LiveQuestionCoachClient()
     private let minutesClient = GeminiMinutesClient()
+    private let googleDriveClient = GoogleDriveClient()
     private var minutesGenerationTask: Task<Void, Never>?
     private let autoSaveStore = MeetingAutoSaveStore()
 
@@ -129,6 +137,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         Task {
             await refreshSources()
             refreshSavedSessions()
+            await refreshGoogleDriveConnectionState()
         }
     }
 
@@ -1221,6 +1230,9 @@ public final class MeetingSessionViewModel: ObservableObject {
     public func selectMinutesSource(id: String?) {
         selectedMinutesSourceID = id
         minutesError = nil
+        googleDriveSyncError = nil
+        googleDriveSyncNotice = nil
+        lastGoogleDriveFolderURL = nil
         guard !isGeneratingMinutes else { return }
 
         guard let id else {
@@ -1459,6 +1471,16 @@ public final class MeetingSessionViewModel: ObservableObject {
                         body: notifBody
                     )
                     NSSound(named: "Glass")?.play()
+
+                    if self.settings.enableGoogleDriveSync && self.isGoogleDriveConnected && !assembled.isEmpty {
+                        await self.performSyncActiveMinutesToDrive(
+                            minutesMarkdown: assembled,
+                            customTitle: cleanTitle,
+                            startedAt: metadata.startedAt ?? parsed.startedAt,
+                            targetLanguageCode: metadata.targetLanguageCode,
+                            historyFileURL: savedSession.fileURL
+                        )
+                    }
                 } catch is CancellationError {
                     self.isGeneratingMinutes = false
                     self.minutesStatusMessage = ""
@@ -1594,6 +1616,16 @@ public final class MeetingSessionViewModel: ObservableObject {
                     body: notifBody
                 )
                 NSSound(named: "Glass")?.play()
+
+                if self.settings.enableGoogleDriveSync && self.isGoogleDriveConnected && !assembled.isEmpty {
+                    await self.performSyncActiveMinutesToDrive(
+                        minutesMarkdown: assembled,
+                        customTitle: cleanTitle,
+                        startedAt: metadata.startedAt ?? captureStartedAt,
+                        targetLanguageCode: metadata.targetLanguageCode,
+                        historyFileURL: nil
+                    )
+                }
             } catch is CancellationError {
                 self.isGeneratingMinutes = false
                 self.minutesStatusMessage = ""
@@ -1617,6 +1649,235 @@ public final class MeetingSessionViewModel: ObservableObject {
             stageSummaries: stageSummaries,
             questionMessages: questionMessages
         )
+    }
+
+    // MARK: - Google Drive OAuth & Single-Meeting Sync
+
+    public func refreshGoogleDriveConnectionState() async {
+        let tokens = await googleDriveClient.currentTokens()
+        isGoogleDriveConnected = (tokens != nil)
+        googleDriveEmail = tokens?.connectedEmail ?? ""
+    }
+
+    public func connectGoogleDrive() {
+        guard !isConnectingGoogleDrive else { return }
+        let lang = settings.appLanguage
+        let resolved = GoogleDriveOAuthConfig.resolve(
+            customClientID: settings.googleDriveClientID,
+            customClientSecret: settings.googleDriveClientSecret,
+            customUseFullScope: settings.googleDriveUseFullScope
+        )
+        let clientID = resolved.clientID
+        let clientSecret = resolved.clientSecret
+        let useFullScope = resolved.useFullScope
+
+        guard !clientID.isEmpty else {
+            googleDriveSyncError = lang.text(
+                "Vui lòng nhập Google OAuth Client ID trước khi kết nối.",
+                "Please enter your Google OAuth Client ID before connecting."
+            )
+            return
+        }
+
+        isConnectingGoogleDrive = true
+        googleDriveSyncError = nil
+        googleDriveSyncNotice = lang.text(
+            "Đang mở trình duyệt để xác thực Google Drive...",
+            "Opening browser to authorize Google Drive..."
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isConnectingGoogleDrive = false }
+            do {
+                let tokens = try await self.googleDriveClient.signIn(
+                    clientID: clientID,
+                    clientSecret: clientSecret,
+                    useFullScope: useFullScope,
+                    openURL: { url in
+                        NSWorkspace.shared.open(url)
+                    }
+                )
+                self.isGoogleDriveConnected = true
+                self.googleDriveEmail = tokens.connectedEmail ?? ""
+                self.googleDriveSyncError = nil
+                self.googleDriveSyncNotice = self.settings.appLanguage.text(
+                    "Đã kết nối Google Drive thành công.",
+                    "Connected to Google Drive."
+                )
+            } catch {
+                self.googleDriveSyncNotice = nil
+                self.googleDriveSyncError = error.localizedDescription
+            }
+        }
+    }
+
+    public func disconnectGoogleDrive() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.googleDriveClient.disconnect()
+            } catch {
+                self.googleDriveSyncError = error.localizedDescription
+            }
+            self.isGoogleDriveConnected = false
+            self.googleDriveEmail = ""
+            self.googleDriveSyncNotice = nil
+            self.lastGoogleDriveFolderURL = nil
+        }
+    }
+
+    public func forceSyncCurrentMinutesToDrive(customTitle: String = "") {
+        let lang = settings.appLanguage
+        let markdown = meetingMinutesMarkdown
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            googleDriveSyncError = lang.text(
+                "Chưa có nội dung biên bản để đẩy lên Google Drive.",
+                "No meeting minutes content available to sync to Google Drive."
+            )
+            return
+        }
+        guard isGoogleDriveConnected else {
+            googleDriveSyncError = lang.text(
+                "Chưa kết nối tài khoản Google Drive. Hãy vào Cài đặt để đăng nhập.",
+                "Google Drive is not connected. Sign in from Settings first."
+            )
+            return
+        }
+
+        let targetSession = selectedSavedSession
+        let startedAt = activeMinutesMetadata?.startedAt
+            ?? targetSession?.startedAt
+            ?? sessionStartedAt
+            ?? Date()
+        let targetLang = activeMinutesMetadata?.targetLanguageCode ?? settings.targetLanguageCode
+        let effectiveTitle = customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (activeMinutesMetadata?.title ?? "")
+            : customTitle
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performSyncActiveMinutesToDrive(
+                minutesMarkdown: markdown,
+                customTitle: effectiveTitle,
+                startedAt: startedAt,
+                targetLanguageCode: targetLang,
+                historyFileURL: targetSession?.fileURL
+            )
+        }
+    }
+
+    @MainActor
+    private func performSyncActiveMinutesToDrive(
+        minutesMarkdown: String,
+        customTitle: String,
+        startedAt: Date,
+        targetLanguageCode: String,
+        historyFileURL: URL?
+    ) async {
+        guard !isSyncingGoogleDrive else { return }
+        let lang = settings.appLanguage
+        isSyncingGoogleDrive = true
+        googleDriveSyncError = nil
+        googleDriveSyncNotice = lang.text(
+            "Đang đẩy biên bản và transcript lên Google Drive...",
+            "Syncing minutes and transcript to Google Drive..."
+        )
+        defer { isSyncingGoogleDrive = false }
+
+        do {
+            let isVI = targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .hasPrefix("vi")
+            let resolvedTitle = GoogleDriveFileNaming.resolveMeetingTitle(
+                explicitTitle: customTitle,
+                minutesMarkdown: minutesMarkdown,
+                isVietnamese: isVI
+            )
+
+            let transcriptMarkdown: String
+            if let historyFileURL,
+               let loaded = try? String(contentsOf: historyFileURL, encoding: .utf8),
+               !loaded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                transcriptMarkdown = loaded
+            } else {
+                transcriptMarkdown = exportMarkdown()
+            }
+
+            var payloads: [GoogleDriveSyncFilePayload] = []
+            if !transcriptMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let transcriptName = GoogleDriveFileNaming.transcriptFileName(
+                    startedAt: startedAt,
+                    title: resolvedTitle,
+                    isVietnamese: isVI
+                )
+                payloads.append(
+                    GoogleDriveSyncFilePayload(
+                        fileName: transcriptName,
+                        mimeType: "text/markdown; charset=utf-8",
+                        data: Data(transcriptMarkdown.utf8)
+                    )
+                )
+            }
+
+            for format in settings.selectedGoogleDriveMinutesFormats {
+                let fileName = GoogleDriveFileNaming.minutesFileName(
+                    startedAt: startedAt,
+                    title: resolvedTitle,
+                    format: format,
+                    isVietnamese: isVI
+                )
+                let fileData: Data
+                switch format {
+                case .docx:
+                    fileData = try MeetingMinutesExporter.exportDOCX(
+                        markdown: minutesMarkdown,
+                        documentTitle: resolvedTitle
+                    )
+                case .pdf:
+                    fileData = try MeetingMinutesExporter.exportPDF(
+                        markdown: minutesMarkdown,
+                        documentTitle: resolvedTitle
+                    )
+                case .markdown:
+                    fileData = Data(minutesMarkdown.utf8)
+                }
+                payloads.append(
+                    GoogleDriveSyncFilePayload(
+                        fileName: fileName,
+                        mimeType: format.mimeType,
+                        data: fileData
+                    )
+                )
+            }
+
+            let resolvedOAuth = GoogleDriveOAuthConfig.resolve(
+                customClientID: settings.googleDriveClientID,
+                customClientSecret: settings.googleDriveClientSecret,
+                customUseFullScope: settings.googleDriveUseFullScope
+            )
+            let result = try await googleDriveClient.syncFiles(
+                clientID: resolvedOAuth.clientID,
+                clientSecret: resolvedOAuth.clientSecret,
+                rootFolderName: settings.googleDriveRootFolderName,
+                rootFolderIDInput: settings.googleDriveRootFolderID,
+                meetingDate: startedAt,
+                files: payloads
+            )
+
+            lastGoogleDriveFolderURL = result.dayFolderURL
+            googleDriveSyncError = nil
+            googleDriveSyncNotice = lang.format(
+                "Đã đồng bộ {0} file vào {1}/{2}",
+                "Synced {0} file(s) to {1}/{2}",
+                "\(result.uploadedFileNames.count)",
+                result.rootFolderName,
+                result.dayFolderName
+            )
+        } catch {
+            googleDriveSyncNotice = nil
+            googleDriveSyncError = error.localizedDescription
+        }
     }
 
     public func flushAutoSaveOnTerminate() {

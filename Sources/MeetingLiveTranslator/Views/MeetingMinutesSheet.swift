@@ -494,6 +494,50 @@ struct MeetingMinutesSheet: View {
 
             Divider()
 
+            if viewModel.isSyncingGoogleDrive
+                || viewModel.googleDriveSyncError != nil
+                || viewModel.googleDriveSyncNotice != nil {
+                HStack(spacing: 8) {
+                    if viewModel.isSyncingGoogleDrive {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if viewModel.googleDriveSyncError != nil {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                    } else {
+                        Image(systemName: "icloud.and.arrow.up.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.accentEmerald)
+                    }
+
+                    Text(viewModel.googleDriveSyncError ?? viewModel.googleDriveSyncNotice ?? "")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(viewModel.googleDriveSyncError != nil ? Color.red : StudioTheme.inkSecondary)
+                        .lineLimit(2)
+
+                    Spacer()
+
+                    if let folderURL = viewModel.lastGoogleDriveFolderURL, viewModel.googleDriveSyncError == nil {
+                        Button {
+                            NSWorkspace.shared.open(folderURL)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.right.square")
+                                Text(t("Mở trên Drive", "Open in Drive"))
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(StudioTheme.toolbarSurface.opacity(0.95))
+                Divider()
+            }
+
             // Footer
             HStack(spacing: 8) {
                 if let displayURL = lastExportedURL ?? viewModel.meetingMinutesFileURL {
@@ -523,6 +567,19 @@ struct MeetingMinutesSheet: View {
                 }
 
                 Spacer()
+
+                Button {
+                    viewModel.forceSyncCurrentMinutesToDrive(customTitle: customTitle)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "icloud.and.arrow.up")
+                        Text(viewModel.isSyncingGoogleDrive
+                             ? t("Đang đẩy...", "Syncing...")
+                             : t("Đẩy lên Drive", "Force Sync Drive"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.meetingMinutesMarkdown.isEmpty || viewModel.isGeneratingMinutes || viewModel.isSyncingGoogleDrive)
 
                 Button {
                     NSPasteboard.general.clearContents()

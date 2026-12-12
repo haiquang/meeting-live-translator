@@ -47,6 +47,9 @@ jobs:
         run: swift test
 
       - name: Build & sign macOS app bundle
+        env:
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
         run: |
           APP_VERSION="${APP_VERSION}" ./scripts/build-app.sh --no-open
           codesign --verify --deep --strict build/MeetingLiveTranslator.app
@@ -106,6 +109,9 @@ jobs:
 
       - name: Sync version & build Windows bundles
         shell: bash
+        env:
+          VITE_GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          VITE_GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
         run: |
           node -e "
             const fs = require('fs');
@@ -186,6 +192,8 @@ jobs:
       - name: Sync version & build Ubuntu packages
         env:
           NO_STRIP: "true"
+          VITE_GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          VITE_GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
         run: |
           node -e "
             const fs = require('fs');

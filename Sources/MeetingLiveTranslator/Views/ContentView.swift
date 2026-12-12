@@ -233,7 +233,7 @@ struct ContentView: View {
         .scrollContentBackground(.hidden)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
-            SettingsView(settings: settings)
+            SettingsView(viewModel: viewModel, settings: settings)
         }
         .sheet(isPresented: $showMinutesSheet) {
             MeetingMinutesSheet(viewModel: viewModel, settings: settings)

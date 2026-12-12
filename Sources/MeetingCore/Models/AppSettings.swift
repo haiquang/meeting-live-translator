@@ -25,6 +25,15 @@ public final class AppSettings: ObservableObject {
         static let autoSaveDirectoryPath = "mlt.autoSaveDirectoryPath"
         static let enableSmoothStreaming = "mlt.enableSmoothStreaming"
         static let filterOffTopicChatter = "mlt.filterOffTopicChatter"
+        static let enableGoogleDriveSync = "mlt.enableGoogleDriveSync"
+        static let googleDriveClientID = "mlt.googleDriveClientID"
+        static let googleDriveClientSecret = "mlt.googleDriveClientSecret"
+        static let googleDriveRootFolderName = "mlt.googleDriveRootFolderName"
+        static let googleDriveRootFolderID = "mlt.googleDriveRootFolderID"
+        static let googleDriveUseFullScope = "mlt.googleDriveUseFullScope"
+        static let googleDriveSyncDocx = "mlt.googleDriveSyncDocx"
+        static let googleDriveSyncPdf = "mlt.googleDriveSyncPdf"
+        static let googleDriveSyncMarkdown = "mlt.googleDriveSyncMarkdown"
     }
 
     private let defaults: UserDefaults
@@ -117,6 +126,42 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(filterOffTopicChatter, forKey: Keys.filterOffTopicChatter) }
     }
 
+    @Published public var enableGoogleDriveSync: Bool {
+        didSet { defaults.set(enableGoogleDriveSync, forKey: Keys.enableGoogleDriveSync) }
+    }
+
+    @Published public var googleDriveClientID: String {
+        didSet { defaults.set(googleDriveClientID, forKey: Keys.googleDriveClientID) }
+    }
+
+    @Published public var googleDriveClientSecret: String {
+        didSet { defaults.set(googleDriveClientSecret, forKey: Keys.googleDriveClientSecret) }
+    }
+
+    @Published public var googleDriveRootFolderName: String {
+        didSet { defaults.set(googleDriveRootFolderName, forKey: Keys.googleDriveRootFolderName) }
+    }
+
+    @Published public var googleDriveRootFolderID: String {
+        didSet { defaults.set(googleDriveRootFolderID, forKey: Keys.googleDriveRootFolderID) }
+    }
+
+    @Published public var googleDriveUseFullScope: Bool {
+        didSet { defaults.set(googleDriveUseFullScope, forKey: Keys.googleDriveUseFullScope) }
+    }
+
+    @Published public var googleDriveSyncDocx: Bool {
+        didSet { defaults.set(googleDriveSyncDocx, forKey: Keys.googleDriveSyncDocx) }
+    }
+
+    @Published public var googleDriveSyncPdf: Bool {
+        didSet { defaults.set(googleDriveSyncPdf, forKey: Keys.googleDriveSyncPdf) }
+    }
+
+    @Published public var googleDriveSyncMarkdown: Bool {
+        didSet { defaults.set(googleDriveSyncMarkdown, forKey: Keys.googleDriveSyncMarkdown) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -203,6 +248,22 @@ public final class AppSettings: ObservableObject {
         }
 
         self.filterOffTopicChatter = defaults.bool(forKey: Keys.filterOffTopicChatter)
+
+        self.enableGoogleDriveSync = defaults.bool(forKey: Keys.enableGoogleDriveSync)
+        self.googleDriveClientID = defaults.string(forKey: Keys.googleDriveClientID) ?? ""
+        self.googleDriveClientSecret = defaults.string(forKey: Keys.googleDriveClientSecret) ?? ""
+        let storedDriveRoot = defaults.string(forKey: Keys.googleDriveRootFolderName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.googleDriveRootFolderName = storedDriveRoot.isEmpty ? "Summary" : storedDriveRoot
+        self.googleDriveRootFolderID = defaults.string(forKey: Keys.googleDriveRootFolderID) ?? ""
+        self.googleDriveUseFullScope = defaults.bool(forKey: Keys.googleDriveUseFullScope)
+
+        if defaults.object(forKey: Keys.googleDriveSyncDocx) == nil {
+            self.googleDriveSyncDocx = true
+        } else {
+            self.googleDriveSyncDocx = defaults.bool(forKey: Keys.googleDriveSyncDocx)
+        }
+        self.googleDriveSyncPdf = defaults.bool(forKey: Keys.googleDriveSyncPdf)
+        self.googleDriveSyncMarkdown = defaults.bool(forKey: Keys.googleDriveSyncMarkdown)
     }
 
     public var trimmedAPIKey: String {
@@ -216,5 +277,13 @@ public final class AppSettings: ObservableObject {
 
     public var effectiveSummaryDomainID: String {
         enableLiveTranslation ? translationDomainID : TranslationDomain.defaultID
+    }
+
+    public var selectedGoogleDriveMinutesFormats: [GoogleDriveMinutesFormat] {
+        var formats: [GoogleDriveMinutesFormat] = []
+        if googleDriveSyncDocx { formats.append(.docx) }
+        if googleDriveSyncPdf { formats.append(.pdf) }
+        if googleDriveSyncMarkdown { formats.append(.markdown) }
+        return formats.isEmpty ? [.docx] : formats
     }
 }

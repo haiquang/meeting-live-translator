@@ -237,10 +237,19 @@ export const App: React.FC = () => {
         settings={s.settings}
         uiLanguage={s.uiLanguage}
         platformOS={s.platformOS}
+        isGoogleDriveConnected={s.isGoogleDriveConnected}
+        googleDriveEmail={s.googleDriveEmail}
+        isConnectingGoogleDrive={s.isConnectingGoogleDrive}
+        googleDriveSyncNotice={s.googleDriveSyncNotice}
+        googleDriveSyncError={s.googleDriveSyncError}
+        lastGoogleDriveFolderURL={s.lastGoogleDriveFolderURL}
+        onConnectGoogleDrive={() => void s.connectGoogleDrive()}
+        onDisconnectGoogleDrive={() => void s.disconnectGoogleDrive()}
         onUpdate={s.updateSettings}
         onResetModels={s.resetModelSettingsToDefault}
         onClose={() => s.setIsSettingsOpen(false)}
         t={s.t}
+        f={s.f}
       />
 
       <MeetingMinutesModal
@@ -259,6 +268,10 @@ export const App: React.FC = () => {
         statusMessage={s.minutesStatusMessage}
         errorMessage={s.minutesErrorMessage}
         usedModel={s.minutesUsedModel}
+        isSyncingDrive={s.isSyncingGoogleDrive}
+        driveSyncNotice={s.googleDriveSyncNotice}
+        driveSyncError={s.googleDriveSyncError}
+        driveFolderURL={s.lastGoogleDriveFolderURL}
         onRefreshHistory={() => void s.refreshSavedSessions()}
         onSelectHistory={(fp) => void s.selectHistorySession(fp)}
         onChooseExternalFile={() => void s.chooseExternalHistoryFile()}
@@ -268,6 +281,7 @@ export const App: React.FC = () => {
         onGenerate={() => void s.generateMinutes()}
         onCancel={s.cancelMinutesGeneration}
         onExport={(fmt) => void s.exportMinutesFile(fmt)}
+        onForceSyncDrive={() => void s.forceSyncCurrentMinutesToDrive()}
         t={s.t}
       />
 

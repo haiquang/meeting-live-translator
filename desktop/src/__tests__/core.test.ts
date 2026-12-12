@@ -36,6 +36,12 @@ import {
 } from '../services/formatters';
 import { buildMinutesModelChain, executeWithRetryAndFallback } from '../services/geminiMinutesClient';
 import {
+  GoogleDriveFileNaming,
+  GoogleDriveOAuthConfig,
+  isTokenExpiredOrExpiringSoon,
+  selectedGoogleDriveMinutesFormats,
+} from '../services/googleDriveClient';
+import {
   buildIntervalNotesPrompt,
   buildMeetingMinutesGenerateContentBody,
   buildSpokenQuestionPrompt,
@@ -877,5 +883,121 @@ describe('SmoothText Pacer, TelemetryStore & Settings', () => {
       })
     );
     expect(filteredMinutesBody.systemInstruction.parts[0].text).toContain('LOẠI BỎ TRIỆT ĐỂ');
+  });
+
+  it('provides safe Google Drive sync defaults, naming, folder extraction, and multipart helpers', () => {
+    const defaults = createDefaultSettings('/tmp/Sessions');
+    expect(defaults.enableGoogleDriveSync).toBe(false);
+    expect(defaults.googleDriveRootFolderName).toBe('Summary');
+    expect(defaults.googleDriveRootFolderID).toBe('');
+    expect(defaults.googleDriveUseFullScope).toBe(false);
+    expect(defaults.googleDriveSyncDocx).toBe(true);
+    expect(defaults.googleDriveSyncPdf).toBe(false);
+    expect(defaults.googleDriveSyncMarkdown).toBe(false);
+    expect(selectedGoogleDriveMinutesFormats(defaults)).toEqual(['docx']);
+    expect(
+      selectedGoogleDriveMinutesFormats({
+        googleDriveSyncDocx: false,
+        googleDriveSyncPdf: false,
+        googleDriveSyncMarkdown: false,
+      })
+    ).toEqual(['docx']);
+
+    expect(GoogleDriveFileNaming.extractFolderID('  ')).toBeNull();
+    expect(GoogleDriveFileNaming.extractFolderID('1AbCDefGhIJkLmNoPqRsTuVwXyZ_123')).toBe(
+      '1AbCDefGhIJkLmNoPqRsTuVwXyZ_123'
+    );
+    expect(
+      GoogleDriveFileNaming.extractFolderID(
+        'https://drive.google.com/drive/folders/1AbCDefGhIJkLmNoPqRsTuVwXyZ_123?usp=sharing'
+      )
+    ).toBe('1AbCDefGhIJkLmNoPqRsTuVwXyZ_123');
+    expect(
+      GoogleDriveFileNaming.extractFolderID(
+        'https://drive.google.com/drive/u/0/folders/1XyZ_9876543210abcd'
+      )
+    ).toBe('1XyZ_9876543210abcd');
+
+    const dtMs = new Date(2026, 11, 12, 9, 45, 0).getTime();
+    expect(GoogleDriveFileNaming.dailyFolderName(dtMs)).toBe('20261212');
+    expect(GoogleDriveFileNaming.dateTimePrefix(dtMs)).toBe('20261212_0945');
+
+    const mdWithSubject = '# BIÊN BẢN CUỘC HỌP\n**Chủ đề:** Họp chốt tiến độ API Q4 / Staging\n';
+    expect(GoogleDriveFileNaming.resolveMeetingTitle(null, mdWithSubject, true)).toBe(
+      'Họp chốt tiến độ API Q4 Staging'
+    );
+    expect(GoogleDriveFileNaming.resolveMeetingTitle('Sprint 12: Review?', mdWithSubject, true)).toBe(
+      'Sprint 12 Review'
+    );
+    expect(
+      GoogleDriveFileNaming.resolveMeetingTitle('', '# BIÊN BẢN CUỘC HỌP\n## I. Thông tin chung', true)
+    ).toBe('Cuộc họp');
+
+    expect(GoogleDriveFileNaming.transcriptFileName(dtMs, 'Họp chốt API Q4', true)).toBe(
+      '20261212_0945 - Họp chốt API Q4 - Transcript & Dịch.md'
+    );
+    expect(GoogleDriveFileNaming.minutesFileName(dtMs, 'Họp chốt API Q4', 'docx', true)).toBe(
+      '20261212_0945 - Họp chốt API Q4 - Biên bản.docx'
+    );
+    expect(GoogleDriveFileNaming.minutesFileName(dtMs, 'API Kickoff', 'pdf', false)).toBe(
+      '20261212_0945 - API Kickoff - Minutes.pdf'
+    );
+
+    expect(GoogleDriveFileNaming.escapeDriveQueryLiteral("Q4 'Sync' \\ test")).toBe(
+      "Q4 \\'Sync\\' \\\\ test"
+    );
+
+    const body = GoogleDriveFileNaming.buildMultipartUploadBody(
+      '{"name":"a.md"}',
+      'text/markdown',
+      new TextEncoder().encode('hello'),
+      'B123'
+    );
+    const decoded = new TextDecoder().decode(body);
+    expect(decoded).toContain('--B123\r\nContent-Type: application/json');
+    expect(decoded).toContain('hello\r\n--B123--');
+
+    expect(
+      isTokenExpiredOrExpiringSoon(
+        { accessToken: 'tok', refreshToken: 'ref', expiresAtMs: 100_000, grantedScope: '' },
+        50_000
+      )
+    ).toBe(true);
+    expect(
+      isTokenExpiredOrExpiringSoon(
+        { accessToken: 'tok', refreshToken: 'ref', expiresAtMs: 200_000, grantedScope: '' },
+        50_000
+      )
+    ).toBe(false);
+
+    const builtInResolved = GoogleDriveOAuthConfig.resolve(
+      {
+        googleDriveClientID: '   ',
+        googleDriveClientSecret: '',
+        googleDriveUseFullScope: true,
+      },
+      { clientID: 'builtin-id', clientSecret: 'builtin-sec' }
+    );
+    expect(builtInResolved).toEqual({
+      clientID: 'builtin-id',
+      clientSecret: 'builtin-sec',
+      isCustom: false,
+      useFullScope: false,
+    });
+
+    const customResolved = GoogleDriveOAuthConfig.resolve(
+      {
+        googleDriveClientID: 'custom-id',
+        googleDriveClientSecret: 'custom-sec',
+        googleDriveUseFullScope: true,
+      },
+      { clientID: 'builtin-id', clientSecret: 'builtin-sec' }
+    );
+    expect(customResolved).toEqual({
+      clientID: 'custom-id',
+      clientSecret: 'custom-sec',
+      isCustom: true,
+      useFullScope: true,
+    });
   });
 });

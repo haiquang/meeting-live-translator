@@ -2927,5 +2927,357 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "fr": "Désactivé par défaut afin que toute conversation ordinaire soit toujours résumée. Activez-le en réunion professionnelle pour ignorer le hors-sujet, les salutations et les tests micro/écran.",
     "es": "Desactivado por defecto para resumir siempre conversaciones normales. Actívalo en reuniones de trabajo para omitir charlas fuera de tema, saludos y pruebas de micro/pantalla.",
     "de": "Standardmäßig deaktiviert, damit normale Gespräche immer zusammengefasst werden. In Arbeitsmeetings aktivieren, um Small Talk, Begrüßungen und Mikro-/Bildschirmtests zu überspringen."
+  },
+  "Google Drive Sync": {
+    "zh": "Google Drive 同步",
+    "ja": "Google ドライブ同期",
+    "ko": "Google 드라이브 동기화",
+    "fr": "Synchronisation Google Drive",
+    "es": "Sincronización con Google Drive",
+    "de": "Google Drive-Synchronisierung"
+  },
+  "Auto-sync to Google Drive after generating Minutes": {
+    "zh": "生成会议纪要后自动同步到 Google Drive",
+    "ja": "議事録の生成後に Google ドライブへ自動同期",
+    "ko": "회의록 생성 후 Google 드라이브에 자동 동기화",
+    "fr": "Synchroniser automatiquement vers Google Drive après la génération du compte rendu",
+    "es": "Sincronizar automáticamente con Google Drive tras generar el acta",
+    "de": "Nach Erstellung des Protokolls automatisch mit Google Drive synchronisieren"
+  },
+  "Google Drive Connected": {
+    "zh": "已连接 Google Drive",
+    "ja": "Google ドライブ接続済み",
+    "ko": "Google 드라이브 연결됨",
+    "fr": "Google Drive connecté",
+    "es": "Google Drive conectado",
+    "de": "Google Drive verbunden"
+  },
+  "Connected: {0}": {
+    "zh": "已连接: {0}",
+    "ja": "接続済み: {0}",
+    "ko": "연결됨: {0}",
+    "fr": "Connecté : {0}",
+    "es": "Conectado: {0}",
+    "de": "Verbunden: {0}"
+  },
+  "Not connected to Google Drive": {
+    "zh": "尚未连接 Google Drive",
+    "ja": "Google ドライブ未接続",
+    "ko": "Google 드라이브에 연결되지 않음",
+    "fr": "Non connecté à Google Drive",
+    "es": "No conectado a Google Drive",
+    "de": "Nicht mit Google Drive verbunden"
+  },
+  "Disconnect": {
+    "zh": "断开连接",
+    "ja": "接続解除",
+    "ko": "연결 해제",
+    "fr": "Déconnecter",
+    "es": "Desconectar",
+    "de": "Trennen"
+  },
+  "Connect Google Drive": {
+    "zh": "连接 Google Drive",
+    "ja": "Google ドライブに接続",
+    "ko": "Google 드라이브 연결",
+    "fr": "Connecter Google Drive",
+    "es": "Conectar Google Drive",
+    "de": "Google Drive verbinden"
+  },
+  "OAuth Client ID (Desktop App)": {
+    "zh": "OAuth 客户端 ID (桌面应用)",
+    "ja": "OAuth クライアント ID (デスクトップアプリ)",
+    "ko": "OAuth 클라이언트 ID (데스크톱 앱)",
+    "fr": "ID client OAuth (Application de bureau)",
+    "es": "ID de cliente OAuth (Aplicación de escritorio)",
+    "de": "OAuth-Client-ID (Desktop-App)"
+  },
+  "OAuth Client Secret (optional)": {
+    "zh": "OAuth 客户端密钥 (可选)",
+    "ja": "OAuth クライアント シークレット (任意)",
+    "ko": "OAuth 클라이언트 보안 비밀번호 (선택)",
+    "fr": "Secret client OAuth (facultatif)",
+    "es": "Secreto de cliente OAuth (opcional)",
+    "de": "OAuth-Client-Geheimnis (optional)"
+  },
+  "Create OAuth Client ID at Google Cloud Console": {
+    "zh": "在 Google Cloud Console 创建 OAuth 客户端 ID",
+    "ja": "Google Cloud Console で OAuth クライアント ID を作成",
+    "ko": "Google Cloud Console에서 OAuth 클라이언트 ID 만들기",
+    "fr": "Créer un ID client OAuth dans Google Cloud Console",
+    "es": "Crear ID de cliente OAuth en Google Cloud Console",
+    "de": "OAuth-Client-ID in der Google Cloud Console erstellen"
+  },
+  "Root Drive Folder Name (default: Summary)": {
+    "zh": "Drive 主文件夹名称 (默认: Summary)",
+    "ja": "Drive ルートフォルダ名 (既定: Summary)",
+    "ko": "Drive 기본 폴더 이름 (기본값: Summary)",
+    "fr": "Nom du dossier racine Drive (par défaut : Summary)",
+    "es": "Nombre de carpeta raíz en Drive (por defecto: Summary)",
+    "de": "Drive-Stammordnername (Standard: Summary)"
+  },
+  "Drive Folder ID or URL (optional)": {
+    "zh": "Drive 文件夹 ID 或链接 (可选)",
+    "ja": "Drive フォルダ ID または URL (任意)",
+    "ko": "Drive 폴더 ID 또는 URL (선택)",
+    "fr": "ID ou URL du dossier Drive (facultatif)",
+    "es": "ID o URL de carpeta de Drive (opcional)",
+    "de": "Drive-Ordner-ID oder URL (optional)"
+  },
+  "Allow writing into existing folders (full drive scope)": {
+    "zh": "允许写入已手动创建的文件夹 (完整 drive 权限)",
+    "ja": "既存フォルダへの書き込みを許可 (drive スコープ)",
+    "ko": "기존 폴더에 쓰기 허용 (전체 drive 권한)",
+    "fr": "Autoriser l'écriture dans les dossiers existants (portée drive)",
+    "es": "Permitir escribir en carpetas existentes (permiso drive)",
+    "de": "Schreiben in vorhandene Ordner erlauben (vollständiger drive-Scope)"
+  },
+  "Synced Minutes Formats:": {
+    "zh": "同步纪要格式：",
+    "ja": "同期する議事録形式:",
+    "ko": "동기화할 회의록 형식:",
+    "fr": "Formats de compte rendu synchronisés :",
+    "es": "Formatos de acta sincronizados:",
+    "de": "Synchronisierte Protokollformate:"
+  },
+  "Transcript & Translation always sync as .md. Saved under <RootFolder>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <Title>.": {
+    "zh": "逐字稿与译文始终同步为 .md。保存路径: <主文件夹>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <标题>。",
+    "ja": "文字起こしと翻訳は常に .md で同期されます。保存先: <ルートフォルダ>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <タイトル>。",
+    "ko": "전사 및 번역본은 항상 .md로 동기화됩니다. 저장 위치: <기본폴더>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <제목>.",
+    "fr": "La transcription et la traduction sont toujours synchronisées en .md. Enregistré sous <DossierRacine>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <Titre>.",
+    "es": "La transcripción y traducción siempre se sincronizan en .md. Guardado en <CarpetaRaíz>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <Título>.",
+    "de": "Transkript & Übersetzung werden immer als .md synchronisiert. Gespeichert unter <Stammordner>/<YYYYMMDD>/<yyyyMMdd_HHmm> - <Titel>."
+  },
+  "Open in Drive": {
+    "zh": "在 Drive 中打开",
+    "ja": "Drive で開く",
+    "ko": "Drive에서 열기",
+    "fr": "Ouvrir dans Drive",
+    "es": "Abrir en Drive",
+    "de": "In Drive öffnen"
+  },
+  "Syncing...": {
+    "zh": "同步中...",
+    "ja": "同期中...",
+    "ko": "동기화 중...",
+    "fr": "Synchronisation...",
+    "es": "Sincronizando...",
+    "de": "Synchronisiere..."
+  },
+  "Force Sync Drive": {
+    "zh": "立即同步到 Drive",
+    "ja": "Drive に今すぐ同期",
+    "ko": "Drive에 지금 동기화",
+    "fr": "Synchroniser sur Drive",
+    "es": "Sincronizar a Drive",
+    "de": "Jetzt auf Drive sichern"
+  },
+  "Please enter your Google OAuth Client ID before connecting.": {
+    "zh": "连接前请输入 Google OAuth 客户端 ID。",
+    "ja": "接続前に Google OAuth クライアント ID を入力してください。",
+    "ko": "연결하기 전에 Google OAuth 클라이언트 ID를 입력하세요.",
+    "fr": "Veuillez saisir votre ID client OAuth Google avant de vous connecter.",
+    "es": "Introduce tu ID de cliente OAuth de Google antes de conectar.",
+    "de": "Bitte gib vor dem Verbinden deine Google OAuth-Client-ID ein."
+  },
+  "Opening browser to authorize Google Drive...": {
+    "zh": "正在打开浏览器进行 Google Drive 授权...",
+    "ja": "Google ドライブの認証のためブラウザを開いています...",
+    "ko": "Google 드라이브 승인을 위해 브라우저를 여는 중...",
+    "fr": "Ouverture du navigateur pour autoriser Google Drive...",
+    "es": "Abriendo el navegador para autorizar Google Drive...",
+    "de": "Browser wird zur Autorisierung von Google Drive geöffnet..."
+  },
+  "Connected to Google Drive.": {
+    "zh": "已成功连接到 Google Drive。",
+    "ja": "Google ドライブに接続しました。",
+    "ko": "Google 드라이브에 연결되었습니다.",
+    "fr": "Connecté à Google Drive.",
+    "es": "Conectado a Google Drive.",
+    "de": "Mit Google Drive verbunden."
+  },
+  "No meeting minutes content available to sync to Google Drive.": {
+    "zh": "暂无可同步到 Google Drive 的会议纪要内容。",
+    "ja": "Google ドライブへ同期する議事録の内容がありません。",
+    "ko": "Google 드라이브에 동기화할 회의록 내용이 없습니다.",
+    "fr": "Aucun contenu de compte rendu disponible pour synchroniser sur Google Drive.",
+    "es": "No hay contenido de acta disponible para sincronizar con Google Drive.",
+    "de": "Kein Protokollinhalt zum Synchronisieren mit Google Drive vorhanden."
+  },
+  "Google Drive is not connected. Sign in from Settings first.": {
+    "zh": "尚未连接 Google Drive。请先在设置中登录。",
+    "ja": "Google ドライブが未接続です。先に設定からログインしてください。",
+    "ko": "Google 드라이브가 연결되지 않았습니다. 먼저 설정에서 로그인하세요.",
+    "fr": "Google Drive n'est pas connecté. Connectez-vous d'abord dans les paramètres.",
+    "es": "Google Drive no está conectado. Inicia sesión primero en Configuración.",
+    "de": "Google Drive ist nicht verbunden. Melde dich zuerst in den Einstellungen an."
+  },
+  "Syncing minutes and transcript to Google Drive...": {
+    "zh": "正在将纪要和逐字稿同步到 Google Drive...",
+    "ja": "議事録と文字起こしを Google ドライブへ同期しています...",
+    "ko": "회의록과 전사본을 Google 드라이브에 동기화하는 중...",
+    "fr": "Synchronisation du compte rendu et de la transcription vers Google Drive...",
+    "es": "Sincronizando el acta y la transcripción con Google Drive...",
+    "de": "Protokoll und Transkript werden mit Google Drive synchronisiert..."
+  },
+  "Synced {0} file(s) to {1}/{2}": {
+    "zh": "已同步 {0} 个文件到 {1}/{2}",
+    "ja": "{0} 件のファイルを {1}/{2} に同期しました",
+    "ko": "{0}개 파일을 {1}/{2}에 동기화했습니다",
+    "fr": "{0} fichier(s) synchronisé(s) vers {1}/{2}",
+    "es": "{0} archivo(s) sincronizado(s) en {1}/{2}",
+    "de": "{0} Datei(en) nach {1}/{2} synchronisiert"
+  },
+  "General & API": {
+    "zh": "常规与 API",
+    "ja": "一般と API",
+    "ko": "일반 및 API",
+    "fr": "Général & API",
+    "es": "General y API",
+    "de": "Allgemein & API"
+  },
+  "Translation & Summary": {
+    "zh": "翻译与摘要",
+    "ja": "翻訳と要約",
+    "ko": "번역 및 요약",
+    "fr": "Traduction & Résumé",
+    "es": "Traducción y Resumen",
+    "de": "Übersetzung & Protokoll"
+  },
+  "Storage & Drive": {
+    "zh": "存储与 Drive",
+    "ja": "保存と Drive",
+    "ko": "저장 및 Drive",
+    "fr": "Stockage & Drive",
+    "es": "Almacenamiento y Drive",
+    "de": "Speicher & Drive"
+  },
+  "Display": {
+    "zh": "显示与外观",
+    "ja": "表示",
+    "ko": "화면 표시",
+    "fr": "Affichage",
+    "es": "Pantalla",
+    "de": "Darstellung"
+  },
+  "Language, Gemini API key, and privacy behavior": {
+    "zh": "界面语言、Gemini API 密钥及隐私说明",
+    "ja": "アプリ言語、Gemini API キー、プライバシー設定",
+    "ko": "앱 언어, Gemini API 키 및 개인정보 안내",
+    "fr": "Langue, clé API Gemini et confidentialité",
+    "es": "Idioma, clave API Gemini y privacidad",
+    "de": "Sprache, Gemini-API-Schlüssel und Datenschutz"
+  },
+  "Live translation, domain context, summaries, and glossary": {
+    "zh": "实时翻译、专业领域、阶段摘要与自定义术语表",
+    "ja": "リアルタイム翻訳、専門分野、要約、用語集",
+    "ko": "실시간 번역, 전문 분야, 요약 및 용어집",
+    "fr": "Traduction en direct, domaine, résumés et glossaire",
+    "es": "Traducción en vivo, dominio, resúmenes y glosario",
+    "de": "Live-Übersetzung, Fachgebiet, Zusammenfassung & Glossar"
+  },
+  "Choose Gemini models for translation, summary, and minutes": {
+    "zh": "为翻译、摘要和会议纪要选择 Gemini 模型",
+    "ja": "翻訳・要約・議事録に使用する Gemini モデルを選択",
+    "ko": "번역, 요약 및 회의록에 사용할 Gemini 모델 선택",
+    "fr": "Choisissez les modèles Gemini pour la traduction, le résumé et le compte rendu",
+    "es": "Elige los modelos Gemini para traducción, resumen y acta",
+    "de": "Gemini-Modelle für Übersetzung, Zusammenfassung und Protokoll wählen"
+  },
+  "Local session auto-save and Google Drive sync": {
+    "zh": "本地会话自动保存与 Google Drive 同步",
+    "ja": "ローカル自動保存と Google ドライブ同期",
+    "ko": "로컬 자동 저장 및 Google 드라이브 동기화",
+    "fr": "Sauvegarde locale automatique et synchronisation Google Drive",
+    "es": "Autoguardado local y sincronización con Google Drive",
+    "de": "Lokale Autospeicherung und Google Drive-Synchronisierung"
+  },
+  "Transparency, screen-share privacy, and smooth text reveal": {
+    "zh": "窗口透明度、屏幕共享隐藏与逐词平滑显示",
+    "ja": "透明度、画面共有プライバシー、スムーズ表示",
+    "ko": "투명도, 화면 공유 보호 및 부드러운 텍스트 표시",
+    "fr": "Transparence, confidentialité de partage d'écran et affichage fluide",
+    "es": "Transparencia, privacidad al compartir pantalla y texto fluido",
+    "de": "Transparenz, Bildschirmfreigabe-Schutz und flüssige Textausgabe"
+  },
+  "Settings categories": {
+    "zh": "设置分类",
+    "ja": "設定カテゴリ",
+    "ko": "설정 카테고리",
+    "fr": "Catégories de paramètres",
+    "es": "Categorías de configuración",
+    "de": "Einstellungskategorien"
+  },
+  "Summaries & Filtering": {
+    "zh": "摘要与过滤",
+    "ja": "要約とフィルタ",
+    "ko": "요약 및 필터링",
+    "fr": "Résumés & Filtrage",
+    "es": "Resúmenes y Filtrado",
+    "de": "Zusammenfassung & Filter"
+  },
+  "Model Selection": {
+    "zh": "模型选择",
+    "ja": "モデル選択",
+    "ko": "모델 선택",
+    "fr": "Sélection des modèles",
+    "es": "Selección de modelos",
+    "de": "Modellauswahl"
+  },
+  "Local Auto-Save (.md)": {
+    "zh": "本地自动保存 (.md)",
+    "ja": "ローカル自動保存 (.md)",
+    "ko": "로컬 자동 저장 (.md)",
+    "fr": "Sauvegarde locale (.md)",
+    "es": "Autoguardado local (.md)",
+    "de": "Lokale Autospeicherung (.md)"
+  },
+  "Window & Screen Sharing": {
+    "zh": "窗口与屏幕共享",
+    "ja": "ウィンドウと画面共有",
+    "ko": "창 및 화면 공유",
+    "fr": "Fenêtre & Partage d'écran",
+    "es": "Ventana y pantalla compartida",
+    "de": "Fenster & Bildschirmfreigabe"
+  },
+  "Opacity & Transparency": {
+    "zh": "透明度设置",
+    "ja": "不透明度設定",
+    "ko": "불투명도 설정",
+    "fr": "Opacité & Transparence",
+    "es": "Opacidad y Transparencia",
+    "de": "Deckkraft & Transparenz"
+  },
+  "Audio & Privacy Notes": {
+    "zh": "音频与隐私说明",
+    "ja": "音声とプライバシーに関する注意",
+    "ko": "오디오 및 개인정보 안내",
+    "fr": "Audio & Confidentialité",
+    "es": "Audio y Privacidad",
+    "de": "Audio- & Datenschutzhinweise"
+  },
+  "Built-in Google Drive OAuth is ready — just click Connect above.": {
+    "zh": "内置 Google Drive OAuth 已就绪 — 直接点击上方连接即可。",
+    "ja": "組み込み Google ドライブ OAuth の準備が完了しています — 上の「接続」をクリックしてください。",
+    "ko": "기본 내장 Google 드라이브 OAuth가 준비되었습니다 — 위의 연결 버튼을 클릭하세요.",
+    "fr": "OAuth Google Drive intégré prêt — cliquez simplement sur Connecter ci-dessus.",
+    "es": "OAuth de Google Drive integrado listo: haz clic en Conectar arriba.",
+    "de": "Integriertes Google Drive OAuth ist bereit — klicke oben einfach auf Verbinden."
+  },
+  "Using your own Google Cloud OAuth Client credentials.": {
+    "zh": "当前正在使用您自己的 Google Cloud OAuth 客户端凭据。",
+    "ja": "ご自身の Google Cloud OAuth クライアント認証情報を使用しています。",
+    "ko": "사용자 본인의 Google Cloud OAuth 클라이언트 자격 증명을 사용 중입니다.",
+    "fr": "Utilisation de vos propres identifiants client OAuth Google Cloud.",
+    "es": "Usando tus propias credenciales de cliente OAuth de Google Cloud.",
+    "de": "Verwendet deine eigenen Google Cloud OAuth-Client-Anmeldedaten."
+  },
+  "Custom OAuth Client (Advanced)": {
+    "zh": "自定义 OAuth 客户端 (高级)",
+    "ja": "カスタム OAuth クライアント (詳細設定)",
+    "ko": "사용자 지정 OAuth 클라이언트 (고급)",
+    "fr": "Client OAuth personnalisé (Avancé)",
+    "es": "Cliente OAuth personalizado (Avanzado)",
+    "de": "Eigener OAuth-Client (Erweitert)"
   }
 };

@@ -28,6 +28,7 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("Network"),
                 .linkedFramework("PDFKit"),
+                .linkedFramework("Security"),
                 .linkedFramework("UserNotifications")
             ]
         ),

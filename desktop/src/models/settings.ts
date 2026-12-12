@@ -29,6 +29,15 @@ export interface AppSettings {
   autoSaveDirectoryPath: string;
   enableSmoothStreaming: boolean;
   filterOffTopicChatter: boolean;
+  enableGoogleDriveSync: boolean;
+  googleDriveClientID: string;
+  googleDriveClientSecret: string;
+  googleDriveRootFolderName: string;
+  googleDriveRootFolderID: string;
+  googleDriveUseFullScope: boolean;
+  googleDriveSyncDocx: boolean;
+  googleDriveSyncPdf: boolean;
+  googleDriveSyncMarkdown: boolean;
 }
 
 const STORAGE_KEY = 'mlt.desktop.settings.v1';
@@ -57,6 +66,15 @@ export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
     autoSaveDirectoryPath: defaultSaveDir,
     enableSmoothStreaming: true,
     filterOffTopicChatter: false,
+    enableGoogleDriveSync: false,
+    googleDriveClientID: '',
+    googleDriveClientSecret: '',
+    googleDriveRootFolderName: 'Summary',
+    googleDriveRootFolderID: '',
+    googleDriveUseFullScope: false,
+    googleDriveSyncDocx: true,
+    googleDriveSyncPdf: false,
+    googleDriveSyncMarkdown: false,
   };
 }
 
@@ -78,6 +96,15 @@ export function loadSettings(defaultSaveDir = ''): AppSettings {
       autoSaveDirectoryPath: parsed.autoSaveDirectoryPath?.trim() || defaultSaveDir,
       enableSmoothStreaming: parsed.enableSmoothStreaming ?? base.enableSmoothStreaming,
       filterOffTopicChatter: parsed.filterOffTopicChatter ?? base.filterOffTopicChatter,
+      enableGoogleDriveSync: parsed.enableGoogleDriveSync ?? base.enableGoogleDriveSync,
+      googleDriveClientID: parsed.googleDriveClientID ?? base.googleDriveClientID,
+      googleDriveClientSecret: parsed.googleDriveClientSecret ?? base.googleDriveClientSecret,
+      googleDriveRootFolderName: parsed.googleDriveRootFolderName?.trim() || base.googleDriveRootFolderName,
+      googleDriveRootFolderID: parsed.googleDriveRootFolderID ?? base.googleDriveRootFolderID,
+      googleDriveUseFullScope: parsed.googleDriveUseFullScope ?? base.googleDriveUseFullScope,
+      googleDriveSyncDocx: parsed.googleDriveSyncDocx ?? base.googleDriveSyncDocx,
+      googleDriveSyncPdf: parsed.googleDriveSyncPdf ?? base.googleDriveSyncPdf,
+      googleDriveSyncMarkdown: parsed.googleDriveSyncMarkdown ?? base.googleDriveSyncMarkdown,
     };
   } catch {
     return base;

@@ -22,6 +22,15 @@ export interface RawSessionFileEntry {
   existingMinutesPath?: string;
 }
 
+export interface OAuthCallbackPayload {
+  code?: string;
+  state?: string;
+  error?: string;
+  errorDescription?: string;
+}
+
+const GDRIVE_FALLBACK_STORAGE_KEY = 'mlt.desktop.gdrive.tokens.fallback';
+
 function hasTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -238,5 +247,54 @@ export const PlatformBridge = {
     const sep = dir.includes('\\') ? '\\' : '/';
     const trimmed = dir.replace(/[/\\]+$/, '');
     return `${trimmed}${sep}${fileName}`;
+  },
+
+  async oauthPrepareLoopback(): Promise<number> {
+    if (!hasTauri()) {
+      throw new Error('Desktop native backend (Tauri) is required for OAuth loopback.');
+    }
+    return await tauriInvoke<number>('oauth_prepare_loopback');
+  },
+
+  async oauthWaitCallback(timeoutSecs = 180): Promise<OAuthCallbackPayload> {
+    if (!hasTauri()) {
+      throw new Error('Desktop native backend (Tauri) is required for OAuth loopback.');
+    }
+    return await tauriInvoke<OAuthCallbackPayload>('oauth_wait_callback', { timeoutSecs });
+  },
+
+  async oauthCancelLoopback(): Promise<void> {
+    if (!hasTauri()) return;
+    await tauriInvoke<void>('oauth_cancel_loopback');
+  },
+
+  async saveGoogleDriveTokens(json: string): Promise<void> {
+    if (!hasTauri()) {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(GDRIVE_FALLBACK_STORAGE_KEY, json);
+      }
+      return;
+    }
+    await tauriInvoke<void>('save_gdrive_tokens', { json });
+  },
+
+  async loadGoogleDriveTokens(): Promise<string | null> {
+    if (!hasTauri()) {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem(GDRIVE_FALLBACK_STORAGE_KEY);
+      }
+      return null;
+    }
+    return await tauriInvoke<string | null>('load_gdrive_tokens');
+  },
+
+  async deleteGoogleDriveTokens(): Promise<void> {
+    if (!hasTauri()) {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(GDRIVE_FALLBACK_STORAGE_KEY);
+      }
+      return;
+    }
+    await tauriInvoke<void>('delete_gdrive_tokens');
   },
 };

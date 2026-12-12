@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  CloudUpload,
   Copy,
+  ExternalLink,
   FileDown,
   FileText,
   FolderOpen,
@@ -11,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { SavedMeetingSession } from '../models/types';
+import { PlatformBridge } from '../services/platformBridge';
 
 interface Props {
   open: boolean;
@@ -28,6 +31,10 @@ interface Props {
   statusMessage: string;
   errorMessage: string | null;
   usedModel: string | null;
+  isSyncingDrive: boolean;
+  driveSyncNotice: string | null;
+  driveSyncError: string | null;
+  driveFolderURL: string | null;
   onRefreshHistory: () => void;
   onSelectHistory: (filePath: string | null) => void;
   onChooseExternalFile: () => void;
@@ -37,6 +44,7 @@ interface Props {
   onGenerate: () => void;
   onCancel: () => void;
   onExport: (format: 'docx' | 'pdf' | 'md') => void;
+  onForceSyncDrive: () => void;
   t: (vi: string, en: string) => string;
 }
 
@@ -149,6 +157,10 @@ export const MeetingMinutesModal: React.FC<Props> = ({
   statusMessage,
   errorMessage,
   usedModel,
+  isSyncingDrive,
+  driveSyncNotice,
+  driveSyncError,
+  driveFolderURL,
   onRefreshHistory,
   onSelectHistory,
   onChooseExternalFile,
@@ -158,6 +170,7 @@ export const MeetingMinutesModal: React.FC<Props> = ({
   onGenerate,
   onCancel,
   onExport,
+  onForceSyncDrive,
   t,
 }) => {
   const [viewTab, setViewTab] = useState<'preview' | 'raw'>('preview');
@@ -374,6 +387,34 @@ export const MeetingMinutesModal: React.FC<Props> = ({
               />
             )}
           </div>
+          {(isSyncingDrive || driveSyncError || driveSyncNotice) && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '6px 10px',
+                borderRadius: 6,
+                fontSize: 12,
+                background: driveSyncError ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.10)',
+                border: driveSyncError ? '1px solid rgba(239,68,68,0.35)' : '1px solid rgba(16,185,129,0.28)',
+                color: driveSyncError ? '#fca5a5' : '#a7f3d0',
+              }}
+            >
+              <span>{driveSyncError ?? driveSyncNotice}</span>
+              {driveFolderURL && !driveSyncError && (
+                <button
+                  type="button"
+                  className="ctrl-btn"
+                  onClick={() => void PlatformBridge.openExternalURL(driveFolderURL)}
+                >
+                  <ExternalLink size={12} />
+                  <span>{t('Mở trên Drive', 'Open in Drive')}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="modal-footer">
@@ -386,6 +427,19 @@ export const MeetingMinutesModal: React.FC<Props> = ({
             >
               {copied ? <CheckCircle2 size={13} color="#10b981" /> : <Copy size={13} />}
               <span>{copied ? t('Đã copy', 'Copied') : t('Copy Markdown', 'Copy Markdown')}</span>
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              disabled={!markdown.trim() || isGenerating || isSyncingDrive}
+              onClick={onForceSyncDrive}
+            >
+              <CloudUpload size={13} />
+              <span>
+                {isSyncingDrive
+                  ? t('Đang đẩy...', 'Syncing...')
+                  : t('Đẩy lên Drive', 'Force Sync Drive')}
+              </span>
             </button>
           </div>
 

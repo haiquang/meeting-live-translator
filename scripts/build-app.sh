@@ -44,6 +44,39 @@ if [[ -f "$ROOT_DIR/Assets/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
+if [[ -f "$ROOT_DIR/.env.local" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then
+      val="${BASH_REMATCH[1]}"
+    fi
+    if [[ "$key" == "GOOGLE_DRIVE_CLIENT_ID" && -z "${GOOGLE_DRIVE_CLIENT_ID:-}" ]]; then
+      export GOOGLE_DRIVE_CLIENT_ID="$val"
+    elif [[ "$key" == "GOOGLE_DRIVE_CLIENT_SECRET" && -z "${GOOGLE_DRIVE_CLIENT_SECRET:-}" ]]; then
+      export GOOGLE_DRIVE_CLIENT_SECRET="$val"
+    fi
+  done < "$ROOT_DIR/.env.local"
+fi
+
+PLIST_DRIVE_ENTRIES=""
+if [[ -n "${GOOGLE_DRIVE_CLIENT_ID:-}" ]]; then
+  ESCAPED_ID="$(python3 -c 'import sys, xml.sax.saxutils as u; print(u.escape(sys.argv[1]))' "$GOOGLE_DRIVE_CLIENT_ID")"
+  ESCAPED_SECRET="$(python3 -c 'import sys, xml.sax.saxutils as u; print(u.escape(sys.argv[1]))' "${GOOGLE_DRIVE_CLIENT_SECRET:-}")"
+  PLIST_DRIVE_ENTRIES="$(cat << DRIVE_EOF
+    <key>MLTGoogleDriveClientID</key>
+    <string>${ESCAPED_ID}</string>
+    <key>MLTGoogleDriveClientSecret</key>
+    <string>${ESCAPED_SECRET}</string>
+DRIVE_EOF
+)"
+fi
+
 cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,6 +108,7 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>Ứng dụng cần quyền thu âm thanh hệ thống từ cuộc họp (Google Meet, Zoom, Teams...) để tạo transcript và dịch trực tiếp.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Ứng dụng sử dụng Microphone (khi bạn bật tùy chọn + Mic) để ghi lại giọng nói của bạn trong cuộc họp.</string>
+${PLIST_DRIVE_ENTRIES}
 </dict>
 </plist>
 EOF
