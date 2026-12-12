@@ -265,7 +265,7 @@ export class LiveTranslateClient {
 }
 
 type SummaryPendingRequest =
-  | { kind: 'interval'; timeRangeLabel: string; previousContextLines: string[]; windowLines: string[] }
+  | { kind: 'interval'; timeRangeLabel: string; previousContextLines: string[]; windowLines: string[]; recentWorkBullets?: string[] }
   | { kind: 'stage'; stageIndex: number; timeRangeLabel: string; intervalNotesText: string[] };
 
 export class LiveSummaryClient {
@@ -290,6 +290,7 @@ export class LiveSummaryClient {
   private targetLanguageCode = 'vi';
   private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
   private glossary = '';
+  private filterOffTopicChatter = false;
 
   private pendingRequest: SummaryPendingRequest | null = null;
   private activeRequestIsStage = false;
@@ -302,12 +303,14 @@ export class LiveSummaryClient {
     targetLanguageCode?: string;
     translationDomainID?: string;
     glossary: string;
+    filterOffTopicChatter?: boolean;
   }): void {
     this.apiKey = params.apiKey;
     this.model = params.model;
     this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
+    this.filterOffTopicChatter = params.filterOffTopicChatter ?? false;
     this.isActiveSession = true;
     this.retryAttempt = 0;
     this.openSocket();
@@ -340,12 +343,17 @@ export class LiveSummaryClient {
     previousContextLines: string[];
     windowLines: string[];
     glossary: string;
+    recentWorkBullets?: string[];
+    filterOffTopicChatter?: boolean;
   }): void {
     this.apiKey = params.apiKey;
     this.model = params.model;
     this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
+    if (params.filterOffTopicChatter !== undefined) {
+      this.filterOffTopicChatter = params.filterOffTopicChatter;
+    }
     this.isActiveSession = true;
     this.retryAttempt = 0;
     this.activeRequestIsStage = false;
@@ -354,6 +362,7 @@ export class LiveSummaryClient {
       timeRangeLabel: params.timeRangeLabel,
       previousContextLines: params.previousContextLines,
       windowLines: params.windowLines,
+      recentWorkBullets: params.recentWorkBullets,
     };
     this.dispatchOrConnect();
   }
@@ -367,12 +376,16 @@ export class LiveSummaryClient {
     timeRangeLabel: string;
     intervalNotesText: string[];
     glossary: string;
+    filterOffTopicChatter?: boolean;
   }): void {
     this.apiKey = params.apiKey;
     this.model = params.model;
     this.targetLanguageCode = params.targetLanguageCode ?? 'vi';
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
+    if (params.filterOffTopicChatter !== undefined) {
+      this.filterOffTopicChatter = params.filterOffTopicChatter;
+    }
     this.isActiveSession = true;
     this.retryAttempt = 0;
     this.activeRequestIsStage = true;
@@ -443,6 +456,7 @@ export class LiveSummaryClient {
             translationDomainID: this.translationDomainID,
             glossary: this.glossary,
             useAudioModality: this.useAudioFallback,
+            filterOffTopicChatter: this.filterOffTopicChatter,
           })
         );
       } catch (err) {
@@ -555,6 +569,8 @@ export class LiveSummaryClient {
             targetLanguageCode: this.targetLanguageCode,
             translationDomainID: this.translationDomainID,
             plainSpokenStyle: this.useAudioFallback,
+            recentWorkBullets: req.recentWorkBullets,
+            filterOffTopicChatter: this.filterOffTopicChatter,
           })
         : buildStageCompressionPrompt({
             stageIndex: req.stageIndex,
@@ -564,6 +580,7 @@ export class LiveSummaryClient {
             targetLanguageCode: this.targetLanguageCode,
             translationDomainID: this.translationDomainID,
             plainSpokenStyle: this.useAudioFallback,
+            filterOffTopicChatter: this.filterOffTopicChatter,
           });
 
     this.clearTimeoutTimer();

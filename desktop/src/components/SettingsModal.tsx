@@ -191,6 +191,23 @@ export const SettingsModal: React.FC<Props> = ({
               />
             </label>
 
+            <div>
+              <label className="field-row" style={{ cursor: 'pointer' }}>
+                <span>{t('Lọc chuyện cá nhân & ngoài lề khi tóm tắt và lập biên bản', 'Filter personal small talk & off-topic chatter in summaries & minutes')}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.filterOffTopicChatter}
+                  onChange={(e) => onUpdate({ filterOffTopicChatter: e.target.checked })}
+                />
+              </label>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                {t(
+                  'Tắt mặc định để mọi cuộc trò chuyện bình thường đều được tóm tắt. Bật trong họp công việc để tự bỏ qua tán gẫu ngoài lề, chào hỏi và kiểm tra mic/màn hình.',
+                  'Off by default so normal conversations are always summarized. Turn on during work meetings to skip off-topic small talk, greetings, and mic/screen checks.'
+                )}
+              </div>
+            </div>
+
             <div className="field-row">
               <span>
                 {t('Chu kỳ chốt ý chính tóm tắt:', 'Summary checkpoint interval:')}{' '}

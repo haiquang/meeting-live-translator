@@ -62,6 +62,11 @@ struct ContentView: View {
             topControlBar
             Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
 
+            if viewModel.isRunning && viewModel.isPaused {
+                pausedStrip
+                Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
+            }
+
             if let errorBanner = viewModel.errorBanner {
                 errorStrip(message: errorBanner)
                 Rectangle().fill(StudioTheme.paneDivider).frame(height: 1)
@@ -273,7 +278,45 @@ struct ContentView: View {
             .fixedSize(horizontal: true, vertical: false)
             .help(viewModel.isRunning ? t("Dừng phiên dịch hiện tại", "Stop the active session") : t("Bắt đầu thu âm và dịch trực tiếp", "Start capturing & translating live audio"))
 
-            SessionTelemetryView(telemetry: viewModel.telemetry, isRunning: viewModel.isRunning)
+            if viewModel.isRunning {
+                Button(action: { viewModel.togglePauseResume() }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(viewModel.isPaused ? t("Tiếp tục", "Resume") : t("Tạm dừng", "Pause"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(viewModel.isPaused ? Color.white : StudioTheme.accentAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(viewModel.isPaused ? StudioTheme.accentEmerald : StudioTheme.accentAmber.opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(
+                                viewModel.isPaused ? StudioTheme.accentEmerald : StudioTheme.accentAmber.opacity(0.45),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: buttonShadow, radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(
+                    viewModel.isPaused
+                        ? t("Tiếp tục thu âm & tóm tắt trong phiên hiện tại", "Resume audio capture & summary in the current session")
+                        : t("Tạm dừng thu âm & tóm tắt (dùng khi giải lao hoặc nói chuyện riêng)", "Pause audio capture & summary (for breaks or off-the-record talk)")
+                )
+            }
+
+            SessionTelemetryView(
+                telemetry: viewModel.telemetry,
+                isRunning: viewModel.isRunning,
+                isPaused: viewModel.isPaused
+            )
                 .help(t("Thời lượng & mức âm thanh đầu vào", "Session elapsed time & audio input level"))
 
             Rectangle()
@@ -462,6 +505,35 @@ struct ContentView: View {
     }
 
     // MARK: - Actionable Error Strip
+
+    private var pausedStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(StudioTheme.accentAmber)
+
+            Text(t(
+                "Đang tạm dừng thu âm & tóm tắt (chuyện riêng / giải lao) — Nhấn \"Tiếp tục\" khi quay lại nội dung họp.",
+                "Audio capture & summary paused (off-the-record / break) — Click \"Resume\" when back on topic."
+            ))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(StudioTheme.inkPrimary)
+                .lineLimit(1)
+
+            Spacer()
+
+            Button(t("Tiếp tục", "Resume")) {
+                viewModel.resume()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(StudioTheme.accentEmerald)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(StudioTheme.accentAmber.opacity(0.13))
+    }
 
     private func errorStrip(message: String) -> some View {
         HStack(spacing: 10) {
@@ -837,6 +909,40 @@ struct ContentView: View {
                 Spacer(minLength: 6)
 
                 Button {
+                    settings.filterOffTopicChatter.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(settings.filterOffTopicChatter ? StudioTheme.accentEmerald : StudioTheme.inkMuted.opacity(0.6))
+                            .frame(width: 6, height: 6)
+                        Text(t("Lọc ngoài lề", "Filter off-topic"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(settings.filterOffTopicChatter ? StudioTheme.inkPrimary : StudioTheme.inkSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(settings.filterOffTopicChatter ? Color(hex: 0x113334, alpha: 0.95) : StudioTheme.controlFillSolid)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(
+                                settings.filterOffTopicChatter ? StudioTheme.accentTealBright.opacity(0.45) : StudioTheme.elevatedBorder,
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: buttonShadow, radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(t(
+                    "Bật/tắt lọc chuyện cá nhân & ngoài lề cho Tóm tắt và Biên bản (tắt mặc định)",
+                    "Toggle off-topic & small-talk filter for summaries and meeting minutes (off by default)"
+                ))
+
+                Button {
                     autoScrollSummary.toggle()
                 } label: {
                     Image(systemName: "arrow.down.to.line.compact")
@@ -964,7 +1070,8 @@ struct ContentView: View {
                     enableSmoothStreaming: settings.enableSmoothStreaming,
                     textShadow: textShadow,
                     lang: lang,
-                    autoScroll: $autoScrollSummary
+                    autoScroll: $autoScrollSummary,
+                    onDeleteNote: { viewModel.deleteSummaryNote(id: $0) }
                 )
             }
         }
@@ -1670,6 +1777,7 @@ private struct SummaryNotesScrollList: View {
     let textShadow: Color
     let lang: AppLanguage
     @Binding var autoScroll: Bool
+    var onDeleteNote: (UUID) -> Void
 
     @State private var lastScrollAt: CFAbsoluteTime = 0
 
@@ -1686,7 +1794,8 @@ private struct SummaryNotesScrollList: View {
                             enableSmoothStreaming: enableSmoothStreaming,
                             textShadow: textShadow,
                             lang: lang,
-                            onRevealProgress: scrollTrigger
+                            onRevealProgress: scrollTrigger,
+                            onDelete: { onDeleteNote(note.id) }
                         )
                         .equatable()
                         .id(note.id)
@@ -1720,6 +1829,9 @@ private struct SummaryNoteRowView: View, Equatable {
     let textShadow: Color
     let lang: AppLanguage
     var onRevealProgress: (() -> Void)?
+    var onDelete: () -> Void
+
+    @State private var isHovered = false
 
     private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -1807,10 +1919,34 @@ private struct SummaryNoteRowView: View, Equatable {
                         }
                     }
                 }
+
+                if note.isFinal {
+                    Button {
+                        onDelete()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isHovered ? StudioTheme.accentCoral : StudioTheme.inkMuted.opacity(0.75))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(StudioTheme.controlFillSolid.opacity(isHovered ? 0.95 : 0.65))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .stroke(isHovered ? StudioTheme.accentCoral.opacity(0.5) : StudioTheme.hairline, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(isHovered ? 1.0 : 0.45)
+                    .help(lang.text("Xóa ghi chú này (không lưu và không đưa vào biên bản)", "Delete this note (exclude from auto-save & meeting minutes)"))
+                    .accessibilityLabel(lang.text("Xóa ghi chú này (không lưu và không đưa vào biên bản)", "Delete this note (exclude from auto-save & meeting minutes)"))
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(isStreaming ? StudioTheme.accentEmerald.opacity(0.06) : Color.clear)
+            .onHover { isHovered = $0 }
             .overlay(alignment: .leading) {
                 if isStreaming {
                     Rectangle()

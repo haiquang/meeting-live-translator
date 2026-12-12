@@ -764,7 +764,118 @@ describe('SmoothText Pacer, TelemetryStore & Settings', () => {
     }
   });
 
-  it('defaults enableSmoothStreaming to true', () => {
-    expect(createDefaultSettings().enableSmoothStreaming).toBe(true);
+  it('defaults enableSmoothStreaming to true and filterOffTopicChatter to false', () => {
+    const defaults = createDefaultSettings();
+    expect(defaults.enableSmoothStreaming).toBe(true);
+    expect(defaults.filterOffTopicChatter).toBe(false);
+  });
+
+  it('detects [SKIP] sentinels and gates off-topic noise filtering behind filterOffTopicChatter', () => {
+    expect(SummaryBulletParser.isSkippedInterval('[SKIP]')).toBe(true);
+    expect(SummaryBulletParser.isSkippedInterval('SKIP.')).toBe(true);
+    expect(SummaryBulletParser.isSkippedInterval('- [SKIP]')).toBe(true);
+    expect(SummaryBulletParser.isSkippedInterval('[BỎ QUA]')).toBe(true);
+    expect(SummaryBulletParser.isSkippedInterval('NO_RELEVANT_CONTENT')).toBe(true);
+    expect(SummaryBulletParser.isSkippedInterval('- Chốt kế hoạch Q4')).toBe(false);
+    expect(SummaryBulletParser.isSkippedInterval('')).toBe(false);
+
+    expect(SummaryBulletParser.isStreamingSkipPrefix('[SK')).toBe(true);
+    expect(SummaryBulletParser.isStreamingSkipPrefix('[BỎ')).toBe(true);
+    expect(SummaryBulletParser.isStreamingSkipPrefix('- Chốt')).toBe(false);
+
+    expect(SummaryBulletParser.parseBullets('[SKIP]')).toEqual([]);
+    expect(SummaryBulletParser.parseBullets('- [SKIP]\n- Chốt migration SLA')).toEqual([
+      'Chốt migration SLA',
+    ]);
+
+    const defaultSetup = JSON.parse(
+      buildSummarySetupJSON({
+        model: 'models/gemini-4-live',
+        targetLanguageCode: 'vi',
+        glossary: '',
+      })
+    );
+    expect(defaultSetup.setup.systemInstruction.parts[0].text).not.toContain('[SKIP]');
+
+    const defaultPrompt = buildIntervalNotesPrompt({
+      previousContextLines: [],
+      windowLines: ['How was dinner? Let us chat about travel plans.'],
+      timeRangeLabel: '00:30 – 01:00',
+      glossary: '',
+      targetLanguageCode: 'en',
+      recentWorkBullets: ['Staging cluster migration agreed'],
+    });
+    expect(defaultPrompt).not.toContain('[SKIP]');
+    expect(defaultPrompt).not.toContain('topic anchor');
+
+    const defaultMinutesBody = JSON.parse(
+      buildMeetingMinutesGenerateContentBody({
+        model: 'gemini-4-hydrogen',
+        targetLanguageCode: 'vi',
+        stageSummariesText: [],
+        recentSummaryNotesText: ['[00:00 – 00:30] Chốt schema API'],
+        fallbackTranscriptLines: [],
+        questionHistoryText: [],
+        metadata: {
+          title: 'Weekly Sync',
+          attendeesHint: '',
+          endedAtMs: Date.now(),
+          durationSeconds: 30,
+          sourceName: 'System Audio',
+          targetLanguageCode: 'vi',
+          translationDomainID: 'general',
+        },
+        glossary: '',
+      })
+    );
+    expect(defaultMinutesBody.systemInstruction.parts[0].text).not.toContain('LOẠI BỎ TRIỆT ĐỂ');
+
+    const filteredSetup = JSON.parse(
+      buildSummarySetupJSON({
+        model: 'models/gemini-4-live',
+        targetLanguageCode: 'vi',
+        glossary: '',
+        filterOffTopicChatter: true,
+      })
+    );
+    expect(filteredSetup.setup.systemInstruction.parts[0].text).toContain('[SKIP]');
+    expect(filteredSetup.setup.systemInstruction.parts[0].text).toContain('Quy tắc an toàn');
+
+    const filteredPrompt = buildIntervalNotesPrompt({
+      previousContextLines: [],
+      windowLines: ['How was lunch? Let us confirm the API freeze date.'],
+      timeRangeLabel: '01:00 – 01:30',
+      glossary: '',
+      targetLanguageCode: 'en',
+      recentWorkBullets: ['Staging cluster migration agreed'],
+      filterOffTopicChatter: true,
+    });
+    expect(filteredPrompt).toContain('Staging cluster migration agreed');
+    expect(filteredPrompt).toContain('topic anchor');
+    expect(filteredPrompt).toContain('[SKIP]');
+    expect(filteredPrompt).toContain('Safety rule');
+
+    const filteredMinutesBody = JSON.parse(
+      buildMeetingMinutesGenerateContentBody({
+        model: 'gemini-4-hydrogen',
+        targetLanguageCode: 'vi',
+        stageSummariesText: [],
+        recentSummaryNotesText: ['[00:00 – 00:30] Chốt schema API'],
+        fallbackTranscriptLines: [],
+        questionHistoryText: [],
+        metadata: {
+          title: 'Weekly Sync',
+          attendeesHint: '',
+          endedAtMs: Date.now(),
+          durationSeconds: 30,
+          sourceName: 'System Audio',
+          targetLanguageCode: 'vi',
+          translationDomainID: 'general',
+        },
+        glossary: '',
+        filterOffTopicChatter: true,
+      })
+    );
+    expect(filteredMinutesBody.systemInstruction.parts[0].text).toContain('LOẠI BỎ TRIỆT ĐỂ');
   });
 });

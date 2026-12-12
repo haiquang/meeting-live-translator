@@ -257,6 +257,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(settings.targetLanguageCode, "vi")
         XCTAssertEqual(settings.translationDomainID, TranslationDomain.defaultID)
         XCTAssertEqual(settings.minutesModel, "gemini-4-hydrogen")
+        XCTAssertFalse(settings.filterOffTopicChatter)
     }
 
     func testTargetLanguageSelectionAndDynamicPrompts() throws {
@@ -1407,5 +1408,136 @@ final class CoreTests: XCTestCase {
         store.elapsedSeconds = 95
         XCTAssertEqual(store.elapsedSeconds, 95)
         XCTAssertEqual(store.audioLevel, 0.42, accuracy: 0.001)
+    }
+
+    func testSkipSentinelAndSmallTalkFilteringPrompts() throws {
+        XCTAssertTrue(SummaryBulletParser.isSkippedInterval("[SKIP]"))
+        XCTAssertTrue(SummaryBulletParser.isSkippedInterval("SKIP."))
+        XCTAssertTrue(SummaryBulletParser.isSkippedInterval("- [SKIP]"))
+        XCTAssertTrue(SummaryBulletParser.isSkippedInterval("[BỎ QUA]"))
+        XCTAssertTrue(SummaryBulletParser.isSkippedInterval("NO_RELEVANT_CONTENT"))
+        XCTAssertFalse(SummaryBulletParser.isSkippedInterval("- Chốt timeline Q4"))
+        XCTAssertFalse(SummaryBulletParser.isSkippedInterval(""))
+
+        XCTAssertTrue(SummaryBulletParser.isStreamingSkipPrefix("[SK"))
+        XCTAssertTrue(SummaryBulletParser.isStreamingSkipPrefix("[BỎ"))
+        XCTAssertFalse(SummaryBulletParser.isStreamingSkipPrefix("- Chốt"))
+
+        XCTAssertEqual(SummaryBulletParser.parseBullets(from: "[SKIP]"), [])
+        XCTAssertEqual(SummaryBulletParser.parseBullets(from: "- [SKIP]\n- Chốt rollout API"), ["Chốt rollout API"])
+
+        // Default mode (filterOffTopicChatter: false) summarizes normal conversations without [SKIP]
+        let defaultSummarySetup = try GeminiProtocol.buildSummarySetupJSON(
+            model: "models/gemini-4-live",
+            targetLanguageCode: "vi",
+            glossary: ""
+        )
+        XCTAssertFalse(defaultSummarySetup.contains("[SKIP]"))
+
+        let defaultIntervalPrompt = GeminiProtocol.buildIntervalNotesPrompt(
+            previousContextLines: [],
+            windowLines: ["We talked about weekend travel and dinner."],
+            timeRangeLabel: "00:30 – 01:00",
+            glossary: "",
+            targetLanguageCode: "en",
+            recentWorkBullets: ["Approved staging migration SLA"]
+        )
+        XCTAssertFalse(defaultIntervalPrompt.contains("[SKIP]"))
+        XCTAssertFalse(defaultIntervalPrompt.contains("topic anchor"))
+
+        let defaultMinutesBody = try GeminiProtocol.buildMeetingMinutesGenerateContentBody(
+            model: "gemini-4-hydrogen",
+            targetLanguageCode: "vi",
+            stageSummariesText: [],
+            recentSummaryNotesText: ["[00:00 – 00:30] Chốt API schema"],
+            fallbackTranscriptLines: [],
+            questionHistoryText: [],
+            metadata: MeetingMinutesMetadata(
+                title: "Sync",
+                startedAt: Date(),
+                endedAt: Date(),
+                durationSeconds: 30,
+                sourceName: "Zoom",
+                targetLanguageCode: "vi"
+            ),
+            glossary: ""
+        )
+        let defaultBodyStr = try XCTUnwrap(String(data: defaultMinutesBody, encoding: .utf8))
+        XCTAssertFalse(defaultBodyStr.contains("LOẠI BỎ TRIỆT ĐỂ"))
+
+        // Opt-in mode (filterOffTopicChatter: true) adds calibrated [SKIP] + topic anchor + safety rule
+        let filteredSummarySetup = try GeminiProtocol.buildSummarySetupJSON(
+            model: "models/gemini-4-live",
+            targetLanguageCode: "vi",
+            glossary: "",
+            filterOffTopicChatter: true
+        )
+        XCTAssertTrue(filteredSummarySetup.contains("[SKIP]"))
+        XCTAssertTrue(filteredSummarySetup.contains("Quy tắc an toàn"))
+
+        let filteredIntervalPrompt = GeminiProtocol.buildIntervalNotesPrompt(
+            previousContextLines: [],
+            windowLines: ["Did you eat lunch yet? Let's review Q4 OKRs."],
+            timeRangeLabel: "01:00 – 01:30",
+            glossary: "",
+            targetLanguageCode: "en",
+            recentWorkBullets: ["Approved staging migration SLA"],
+            filterOffTopicChatter: true
+        )
+        XCTAssertTrue(filteredIntervalPrompt.contains("Approved staging migration SLA"))
+        XCTAssertTrue(filteredIntervalPrompt.contains("topic anchor"))
+        XCTAssertTrue(filteredIntervalPrompt.contains("[SKIP]"))
+        XCTAssertTrue(filteredIntervalPrompt.contains("Safety rule"))
+
+        let filteredMinutesBody = try GeminiProtocol.buildMeetingMinutesGenerateContentBody(
+            model: "gemini-4-hydrogen",
+            targetLanguageCode: "vi",
+            stageSummariesText: [],
+            recentSummaryNotesText: ["[00:00 – 00:30] Chốt API schema"],
+            fallbackTranscriptLines: [],
+            questionHistoryText: [],
+            metadata: MeetingMinutesMetadata(
+                title: "Sync",
+                startedAt: Date(),
+                endedAt: Date(),
+                durationSeconds: 30,
+                sourceName: "Zoom",
+                targetLanguageCode: "vi"
+            ),
+            glossary: "",
+            filterOffTopicChatter: true
+        )
+        let filteredBodyStr = try XCTUnwrap(String(data: filteredMinutesBody, encoding: .utf8))
+        XCTAssertTrue(filteredBodyStr.contains("LOẠI BỎ TRIỆT ĐỂ"))
+    }
+
+    @MainActor
+    func testViewModelDeleteSummaryNoteAndInitialPausedState() {
+        let suiteName = "CoreTests.DeleteNote.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.enableAutoSave = false
+        let vm = MeetingSessionViewModel(settings: settings)
+        XCTAssertFalse(vm.isPaused)
+
+        let note1 = SummaryNote(
+            elapsedStart: 0,
+            elapsedEnd: 30,
+            bullets: ["Hỏi thăm ăn trưa"],
+            rawText: "- Hỏi thăm ăn trưa",
+            isFinal: true
+        )
+        let note2 = SummaryNote(
+            elapsedStart: 30,
+            elapsedEnd: 60,
+            bullets: ["Chốt release vào thứ Sáu"],
+            rawText: "- Chốt release vào thứ Sáu",
+            isFinal: true
+        )
+        vm.summaryNotes = [note1, note2]
+        vm.deleteSummaryNote(id: note1.id)
+        XCTAssertEqual(vm.summaryNotes.map(\.id), [note2.id])
     }
 }

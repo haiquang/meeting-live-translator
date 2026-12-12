@@ -195,6 +195,27 @@ textarea {
   background: rgba(239, 68, 68, 0.28);
 }
 
+.ctrl-btn-warning {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.ctrl-btn-warning:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.28);
+}
+
+.ctrl-btn-emerald {
+  background: #059669;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.ctrl-btn-emerald:hover:not(:disabled) {
+  background: #10b981;
+  border-color: #34d399;
+}
+
 .ctrl-btn-active {
   background: rgba(94, 124, 255, 0.18);
   border-color: rgba(94, 124, 255, 0.65);
@@ -269,6 +290,12 @@ textarea {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.rec-dot-paused {
+  background: var(--accent-amber);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
+  animation: none;
+}
+
 @keyframes pulse {
   0%, 100% {
     opacity: 1;
@@ -304,6 +331,11 @@ textarea {
 .banner-info {
   background: rgba(16, 185, 129, 0.14);
   color: #a7f3d0;
+}
+
+.banner-warning {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fde68a;
 }
 
 /* Flush 4-pane workspace */
@@ -508,6 +540,32 @@ textarea {
   border: 1px solid var(--border-subtle);
 }
 
+.summary-delete-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(30, 36, 48, 0.7);
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.summary-card:hover .summary-delete-btn,
+.summary-delete-btn:focus-visible {
+  opacity: 1;
+}
+
+.summary-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+
 .summary-card-stage {
   background: rgba(94, 124, 255, 0.1);
   border-color: rgba(94, 124, 255, 0.35);
@@ -663,6 +721,10 @@ textarea {
 
 .mini-play-stop {
   background: #e11d48;
+}
+
+.mini-play-pause {
+  background: #d97706;
 }
 
 .mini-tabs {

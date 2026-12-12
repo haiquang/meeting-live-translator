@@ -71,7 +71,11 @@ struct MiniSubtitleView: View {
     private var microHeaderBar: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(viewModel.isRunning ? StudioTheme.accentEmerald : StudioTheme.inkMuted.opacity(0.65))
+                .fill(
+                    viewModel.isRunning
+                        ? (viewModel.isPaused ? StudioTheme.accentAmber : StudioTheme.accentEmerald)
+                        : StudioTheme.inkMuted.opacity(0.65)
+                )
                 .frame(width: 6.5, height: 6.5)
 
             Button {
@@ -90,9 +94,28 @@ struct MiniSubtitleView: View {
             .buttonStyle(.plain)
             .help(viewModel.isRunning ? t("Dừng dịch", "Stop") : t("Bắt đầu dịch", "Start"))
 
+            if viewModel.isRunning {
+                Button {
+                    viewModel.togglePauseResume()
+                } label: {
+                    Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(viewModel.isPaused ? StudioTheme.accentEmerald : StudioTheme.accentAmber.opacity(0.88))
+                        )
+                        .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .help(viewModel.isPaused ? t("Tiếp tục", "Resume") : t("Tạm dừng", "Pause"))
+            }
+
             SessionTelemetryView(
                 telemetry: viewModel.telemetry,
                 isRunning: viewModel.isRunning,
+                isPaused: viewModel.isPaused,
                 compact: true,
                 legibilityShadow: legibilityShadow
             )
@@ -256,7 +279,9 @@ struct MiniSubtitleView: View {
                 } else {
                     emptyCaption(
                         viewModel.isRunning
-                            ? t("Đang nghe cuộc họp...", "Listening to meeting...")
+                            ? (viewModel.isPaused
+                                ? t("Đang tạm dừng...", "Paused...")
+                                : t("Đang nghe cuộc họp...", "Listening to meeting..."))
                             : t("Nhấn ▶ để bắt đầu.", "Press ▶ to start.")
                     )
                 }
@@ -273,7 +298,9 @@ struct MiniSubtitleView: View {
                 } else {
                     emptyCaption(
                         viewModel.isRunning
-                            ? t("Đang nghe cuộc họp...", "Listening to meeting...")
+                            ? (viewModel.isPaused
+                                ? t("Đang tạm dừng...", "Paused...")
+                                : t("Đang nghe cuộc họp...", "Listening to meeting..."))
                             : t("Nhấn ▶ để bắt đầu.", "Press ▶ to start.")
                     )
                 }

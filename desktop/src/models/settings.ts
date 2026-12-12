@@ -28,6 +28,7 @@ export interface AppSettings {
   enableAutoSave: boolean;
   autoSaveDirectoryPath: string;
   enableSmoothStreaming: boolean;
+  filterOffTopicChatter: boolean;
 }
 
 const STORAGE_KEY = 'mlt.desktop.settings.v1';
@@ -55,6 +56,7 @@ export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
     enableAutoSave: true,
     autoSaveDirectoryPath: defaultSaveDir,
     enableSmoothStreaming: true,
+    filterOffTopicChatter: false,
   };
 }
 
@@ -75,6 +77,7 @@ export function loadSettings(defaultSaveDir = ''): AppSettings {
       minutesModel: parsed.minutesModel?.trim() || base.minutesModel,
       autoSaveDirectoryPath: parsed.autoSaveDirectoryPath?.trim() || defaultSaveDir,
       enableSmoothStreaming: parsed.enableSmoothStreaming ?? base.enableSmoothStreaming,
+      filterOffTopicChatter: parsed.filterOffTopicChatter ?? base.filterOffTopicChatter,
     };
   } catch {
     return base;

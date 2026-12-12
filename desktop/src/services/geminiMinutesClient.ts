@@ -153,6 +153,7 @@ export class GeminiMinutesClient {
     questionHistoryText: string[];
     metadata: MeetingMinutesMetadata;
     glossary: string;
+    filterOffTopicChatter?: boolean;
     onStatusUpdate?: (status: string) => void;
   }): Promise<MinutesGenerationResult> {
     this.cancel();
@@ -178,6 +179,7 @@ export class GeminiMinutesClient {
           questionHistoryText: params.questionHistoryText,
           metadata: params.metadata,
           glossary: params.glossary,
+          filterOffTopicChatter: params.filterOffTopicChatter,
         });
 
         const res = await fetch(url, {

@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.4] - 2026-12-12
+
+Bổ sung bộ công cụ chủ động kiểm soát nội dung Tóm tắt và Biên bản cuộc họp trên cả **macOS**, **Windows** và **Ubuntu**.
+
+### Tính năng mới & Cải tiến
+
+- **Tùy chọn Lọc ngoài lề (mặc định tắt):** Đã thêm công tắc bật/tắt nhanh ngay trên thanh tiêu đề ô Tóm tắt và trong Cài đặt (đủ 8 ngôn ngữ giao diện), giúp tóm tắt trọn vẹn các cuộc trò chuyện bình thường khi tắt và tự bỏ qua kiểm tra mic/màn hình, chào hỏi chờ người hoặc tán gẫu ngoài lề khi bật trong họp công việc.
+- **Xóa nhanh từng thẻ Tóm tắt (`✕`):** Cho phép loại bỏ ngay từng mốc tóm tắt không mong muốn khỏi giao diện, tệp lịch sử `.md` và nguồn tạo Biên bản cuộc họp.
+- **Tạm dừng & Tiếp tục giữa phiên (`Tạm dừng` / `Tiếp tục`):** Đã thêm nút tạm dừng thu âm và tóm tắt trên cả cửa sổ chính lẫn thanh Mini để giữ nguyên phiên họp hiện tại khi nghỉ giải lao hoặc trao đổi riêng tư.
+- Chi tiết release notes xem tại [docs/releases/v0.3.4.md](docs/releases/v0.3.4.md).
+
 ## [0.3.3] - 2026-12-11
 
 Nâng cấp trải nghiệm hiển thị chữ chảy mượt liên tục, tự bám nhịp nói và giảm tải khung hình trên cả **macOS**, **Windows** và **Ubuntu**.

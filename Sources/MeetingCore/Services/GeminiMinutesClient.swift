@@ -90,6 +90,7 @@ public final class GeminiMinutesClient: @unchecked Sendable {
         questionHistoryText: [String],
         metadata: MeetingMinutesMetadata,
         glossary: String,
+        filterOffTopicChatter: Bool = false,
         onStatusUpdate: (@Sendable (String) -> Void)? = nil
     ) async throws -> MinutesGenerationResult {
         cancel()
@@ -111,7 +112,8 @@ public final class GeminiMinutesClient: @unchecked Sendable {
                 fallbackTranscriptLines: fallbackTranscriptLines,
                 questionHistoryText: questionHistoryText,
                 metadata: metadata,
-                glossary: glossary
+                glossary: glossary,
+                filterOffTopicChatter: filterOffTopicChatter
             )
         }
     }
@@ -221,7 +223,8 @@ public final class GeminiMinutesClient: @unchecked Sendable {
         fallbackTranscriptLines: [String],
         questionHistoryText: [String],
         metadata: MeetingMinutesMetadata,
-        glossary: String
+        glossary: String,
+        filterOffTopicChatter: Bool = false
     ) async throws -> String {
         guard let url = GeminiProtocol.generateContentURL(model: model) else {
             throw NSError(
@@ -240,7 +243,8 @@ public final class GeminiMinutesClient: @unchecked Sendable {
             fallbackTranscriptLines: fallbackTranscriptLines,
             questionHistoryText: questionHistoryText,
             metadata: metadata,
-            glossary: glossary
+            glossary: glossary,
+            filterOffTopicChatter: filterOffTopicChatter
         )
 
         var request = URLRequest(url: url)

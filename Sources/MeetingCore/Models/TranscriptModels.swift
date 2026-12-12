@@ -236,9 +236,69 @@ public enum SummaryBulletParser {
         "ghi chú", "ghi chú:", "key points", "key points:"
     ]
 
+    private static let skipTokens: Set<String> = [
+        "skip",
+        "bỏ qua",
+        "bo qua",
+        "none",
+        "no_relevant_content",
+        "no relevant content",
+        "không có nội dung công việc",
+        "khong co noi dung cong viec"
+    ]
+
+    private static let streamingBracketSkipPrefixes: [String] = [
+        "[SKIP]",
+        "[BỎ QUA]",
+        "[BO QUA]",
+        "[NO_RELEVANT_CONTENT]"
+    ]
+
+    private static func normalizeSkipCandidate(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let stripped = stripBulletPrefix(text) {
+            text = stripped
+        }
+        let trimSet = CharacterSet(charactersIn: "[]()`\"'.,!?;: \t\n\r")
+        text = text.trimmingCharacters(in: trimSet)
+        let collapsed = text
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        return collapsed.lowercased()
+    }
+
+    public static func isSkippedInterval(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        if skipTokens.contains(normalizeSkipCandidate(trimmed)) {
+            return true
+        }
+
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !leadingHeadersToIgnore.contains($0.lowercased()) }
+
+        guard !lines.isEmpty else { return false }
+        return lines.allSatisfy { skipTokens.contains(normalizeSkipCandidate($0)) }
+    }
+
+    public static func isStreamingSkipPrefix(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if isSkippedInterval(trimmed) { return true }
+
+        let upper = trimmed.uppercased()
+        if upper.hasPrefix("[") {
+            return streamingBracketSkipPrefixes.contains { $0.hasPrefix(upper) }
+        }
+        return false
+    }
+
     public static func parseBullets(from raw: String) -> [String] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        guard !trimmed.isEmpty, !isSkippedInterval(trimmed) else { return [] }
 
         let lines = trimmed
             .components(separatedBy: .newlines)
@@ -250,12 +310,12 @@ public enum SummaryBulletParser {
 
         for line in lines {
             let lower = line.lowercased()
-            if leadingHeadersToIgnore.contains(lower) {
+            if leadingHeadersToIgnore.contains(lower) || skipTokens.contains(normalizeSkipCandidate(line)) {
                 continue
             }
 
             if let stripped = stripBulletPrefix(line) {
-                if !stripped.isEmpty {
+                if !stripped.isEmpty && !skipTokens.contains(normalizeSkipCandidate(stripped)) {
                     explicitBullets.append(stripped)
                 }
             } else {
@@ -269,7 +329,7 @@ public enum SummaryBulletParser {
 
         // Spoken output from outputAudioTranscription often arrives as sentences without newlines
         let joined = nonBulletLines.joined(separator: " ")
-        return splitIntoSentences(joined)
+        return splitIntoSentences(joined).filter { !skipTokens.contains(normalizeSkipCandidate($0)) }
     }
 
     private static func stripBulletPrefix(_ line: String) -> String? {

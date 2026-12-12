@@ -2132,6 +2132,94 @@ public enum AppLocalizationCatalog {
             fr: "Lisse les lots de texte de Gemini Live en affichant les mots progressivement avec rattrapage adaptatif.",
             es: "Suaviza los bloques de texto de Gemini Live mostrando las palabras de forma progresiva y adaptativa.",
             de: "Glättet Textblöcke von Gemini Live durch fortschreitende Wort-für-Wort-Anzeige mit adaptivem Aufholen."
+        ),
+        "Pause": LocalizedSet(
+            zh: "暂停",
+            ja: "一時停止",
+            ko: "일시 정지",
+            fr: "Pause",
+            es: "Pausar",
+            de: "Pause"
+        ),
+        "Resume": LocalizedSet(
+            zh: "继续",
+            ja: "再開",
+            ko: "재개",
+            fr: "Reprendre",
+            es: "Reanudar",
+            de: "Fortsetzen"
+        ),
+        "Pause audio capture & summary (for breaks or off-the-record talk)": LocalizedSet(
+            zh: "暂停录音与摘要（适合休息或私下交流时保持当前会话不断开）",
+            ja: "音声の取り込みと要約を一時停止（休憩やオフレコ会話時にセッションを維持）",
+            ko: "오디오 캡처 및 요약 일시 정지 (휴식 또는 비공개 대화 시 현재 세션 유지)",
+            fr: "Mettre en pause la capture audio et le résumé (pauses ou échanges hors procès-verbal)",
+            es: "Pausar captura de audio y resumen (para descansos o charlas fuera de acta)",
+            de: "Audioaufnahme und Zusammenfassung pausieren (für Pausen oder Off-the-Record-Gespräche)"
+        ),
+        "Resume audio capture & summary in the current session": LocalizedSet(
+            zh: "继续在当前会话中录音与摘要",
+            ja: "現在のセッションで音声取り込みと要約を再開",
+            ko: "현재 세션에서 오디오 캡처 및 요약 재개",
+            fr: "Reprendre la capture audio et le résumé dans la session en cours",
+            es: "Reanudar captura de audio y resumen en la sesión actual",
+            de: "Audioaufnahme und Zusammenfassung in der aktuellen Sitzung fortsetzen"
+        ),
+        "Audio capture & summary paused (off-the-record / break) — Click \"Resume\" when back on topic.": LocalizedSet(
+            zh: "已暂停录音与摘要（私聊 / 休息时间）— 回到会议主题时请点击\"继续\"。",
+            ja: "音声取り込みと要約を一時停止中（私語・休憩）— 議論に戻る際は「再開」をクリックしてください。",
+            ko: "오디오 캡처 및 요약 일시 정지됨 (사담 / 휴식) — 회의로 돌아올 때 \"재개\"를 누르세요.",
+            fr: "Capture audio et résumé en pause (hors sujet / pause) — Cliquez sur « Reprendre » à la reprise.",
+            es: "Captura de audio y resumen en pausa (charla privada / descanso) — Pulsa «Reanudar» al volver.",
+            de: "Audioaufnahme und Zusammenfassung pausiert (Privatgespräch / Pause) — Klicken Sie auf „Fortsetzen“, sobald es weitergeht."
+        ),
+        "Paused...": LocalizedSet(
+            zh: "已暂停...",
+            ja: "一時停止中...",
+            ko: "일시 정지됨...",
+            fr: "En pause...",
+            es: "En pausa...",
+            de: "Pausiert..."
+        ),
+        "Delete this note (exclude from auto-save & meeting minutes)": LocalizedSet(
+            zh: "删除此条摘要（不同步保存且不纳入会议纪要）",
+            ja: "このメモを削除（自動保存および議事録から除外）",
+            ko: "이 메모 삭제 (자동 저장 및 회의록에서 제외)",
+            fr: "Supprimer cette note (exclure de la sauvegarde auto et du compte rendu)",
+            es: "Eliminar esta nota (excluir del guardado automático y del acta)",
+            de: "Diese Notiz löschen (von automatischer Speicherung und Protokoll ausschließen)"
+        ),
+        "Filter off-topic": LocalizedSet(
+            zh: "过滤闲聊",
+            ja: "雑談を除外",
+            ko: "사담 필터",
+            fr: "Filtrer hors-sujet",
+            es: "Filtrar desvío",
+            de: "Off-Topic filtern"
+        ),
+        "Toggle off-topic & small-talk filter for summaries and meeting minutes (off by default)": LocalizedSet(
+            zh: "开启或关闭摘要与纪要的闲聊/跑题过滤（默认关闭）",
+            ja: "要約・議事録の雑談および本題外フィルタを切り替え（デフォルトはオフ）",
+            ko: "요약 및 회의록의 사담/주제 외 필터 전환 (기본값: 끔)",
+            fr: "Activer/désactiver le filtre hors-sujet et bavardage pour les résumés et comptes rendus (désactivé par défaut)",
+            es: "Activar o desactivar el filtro de charlas fuera de tema en resúmenes y actas (desactivado por defecto)",
+            de: "Off-Topic- und Small-Talk-Filter für Zusammenfassungen und Protokolle umschalten (standardmäßig aus)"
+        ),
+        "Filter personal small talk & off-topic chatter in summaries & minutes": LocalizedSet(
+            zh: "在摘要与会议纪要中过滤闲聊与无关话题",
+            ja: "要約・議事録で個人的な雑談や無関係な会話を除外する",
+            ko: "요약 및 회의록에서 사담과 주제 외 대화 필터링",
+            fr: "Filtrer le bavardage personnel et le hors-sujet dans les résumés et comptes rendus",
+            es: "Filtrar charlas personales y comentarios fuera de tema en resúmenes y actas",
+            de: "Persönlichen Small Talk und Off-Topic-Gespräche in Zusammenfassungen und Protokollen filtern"
+        ),
+        "Off by default so normal conversations are always summarized. Turn on during work meetings to skip off-topic small talk, greetings, and mic/screen checks.": LocalizedSet(
+            zh: "默认关闭以确保日常对话也能正常生成摘要。在正式工作会议中开启，可自动跳过寒暄、测麦与无关闲聊。",
+            ja: "通常の会話も常に要約されるようデフォルトはオフです。業務会議中にオンにすると、雑談・挨拶・マイク確認をスキップします。",
+            ko: "일상 대화도 항상 요약되도록 기본값은 꺼짐입니다. 업무 회의 중에 켜면 사담, 인사말, 마이크/화면 확인을 건너뜁니다.",
+            fr: "Désactivé par défaut afin que toute conversation ordinaire soit toujours résumée. Activez-le en réunion professionnelle pour ignorer le hors-sujet, les salutations et les tests micro/écran.",
+            es: "Desactivado por defecto para resumir siempre conversaciones normales. Actívalo en reuniones de trabajo para omitir charlas fuera de tema, saludos y pruebas de micro/pantalla.",
+            de: "Standardmäßig deaktiviert, damit normale Gespräche immer zusammengefasst werden. In Arbeitsmeetings aktivieren, um Small Talk, Begrüßungen und Mikro-/Bildschirmtests zu überspringen."
         )
     ]
 }

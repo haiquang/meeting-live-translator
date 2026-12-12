@@ -4,10 +4,12 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  Filter,
   Languages,
   MessageSquarePlus,
   Send,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   AppLanguageCode,
@@ -33,6 +35,7 @@ interface Props {
   targetLanguageCode: string;
   translationDomainID: string;
   enableLiveTranslation: boolean;
+  filterOffTopicChatter: boolean;
   enableSmoothStreaming: boolean;
   summaryIntervalSeconds: number;
   enTranscripts: TranscriptEntry[];
@@ -47,7 +50,9 @@ interface Props {
   onChangeTargetLanguage: (code: string) => void;
   onChangeDomain: (domainID: string) => void;
   onToggleLiveTranslation: (enabled: boolean) => void;
+  onToggleFilterOffTopic: (enabled: boolean) => void;
   onSendQuestion: (idea: string) => void;
+  onDeleteSummaryNote: (noteID: string) => void;
   onExportSessionMarkdown: () => void;
 }
 
@@ -170,6 +175,7 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   targetLanguageCode,
   translationDomainID,
   enableLiveTranslation,
+  filterOffTopicChatter,
   enableSmoothStreaming,
   summaryIntervalSeconds,
   enTranscripts,
@@ -184,7 +190,9 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   onChangeTargetLanguage,
   onChangeDomain,
   onToggleLiveTranslation,
+  onToggleFilterOffTopic,
   onSendQuestion,
+  onDeleteSummaryNote,
   onExportSessionMarkdown,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -389,6 +397,20 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
                 <span>{t('Tóm tắt diễn biến cuộc họp', 'Meeting Progress Summary')}</span>
               </div>
               <div className="pane-tools">
+                <button
+                  type="button"
+                  className={`ctrl-btn ${filterOffTopicChatter ? 'ctrl-btn-active' : ''}`}
+                  style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                  aria-pressed={filterOffTopicChatter}
+                  onClick={() => onToggleFilterOffTopic(!filterOffTopicChatter)}
+                  title={t(
+                    'Bật/tắt lọc chuyện cá nhân & ngoài lề cho Tóm tắt và Biên bản (tắt mặc định)',
+                    'Toggle off-topic & small-talk filter for summaries and meeting minutes (off by default)'
+                  )}
+                >
+                  <Filter size={11} />
+                  <span>{t('Lọc ngoài lề', 'Filter off-topic')}</span>
+                </button>
                 <span className="pill-badge">
                   {enableLiveTranslation
                     ? `${summaryIntervalSeconds}s`
@@ -439,13 +461,31 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
 
                     {summaryNotes.map((note) => (
                       <div key={note.id} className="summary-card">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text-muted)' }}>
                           <span>[{formatTimeRange(note.elapsedStart, note.elapsedEnd)}]</span>
-                          {!note.isFinal && (
-                            <span style={{ color: '#f59e0b' }}>
-                              {t('Đang tóm tắt ngữ cảnh...', 'Summarizing context...')}
-                            </span>
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {!note.isFinal ? (
+                              <span style={{ color: '#f59e0b' }}>
+                                {t('Đang tóm tắt ngữ cảnh...', 'Summarizing context...')}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="summary-delete-btn"
+                                onClick={() => onDeleteSummaryNote(note.id)}
+                                title={t(
+                                  'Xóa ghi chú này (không lưu và không đưa vào biên bản)',
+                                  'Delete this note (exclude from auto-save & meeting minutes)'
+                                )}
+                                aria-label={t(
+                                  'Xóa ghi chú này (không lưu và không đưa vào biên bản)',
+                                  'Delete this note (exclude from auto-save & meeting minutes)'
+                                )}
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {note.bullets.length > 0 ? (
                           <ul className="summary-list">

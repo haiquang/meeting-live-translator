@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Contrast, Eye, EyeOff, Maximize2, Play, Square } from 'lucide-react';
+import { Contrast, Eye, EyeOff, Maximize2, Pause, Play, Square } from 'lucide-react';
 import {
   StageSummary,
   SummaryNote,
@@ -13,10 +13,13 @@ import { SmoothStreamingText } from './SmoothStreamingText';
 
 type MiniTab = 'translation' | 'original' | 'summary';
 
-const MiniElapsedLabel: React.FC = React.memo(() => {
+const MiniElapsedLabel: React.FC<{ isPaused: boolean }> = React.memo(({ isPaused }) => {
   const elapsedSeconds = useElapsedSeconds();
   return (
-    <span className="elapsed-mono" style={{ fontSize: 11 }}>
+    <span
+      className="elapsed-mono"
+      style={{ fontSize: 11, color: isPaused ? '#f59e0b' : undefined }}
+    >
       {formatElapsedSeconds(elapsedSeconds)}
     </span>
   );
@@ -25,6 +28,7 @@ MiniElapsedLabel.displayName = 'MiniElapsedLabel';
 
 interface Props {
   isCapturing: boolean;
+  isPaused: boolean;
   targetLanguageCode: string;
   enableLiveTranslation: boolean;
   enableSmoothStreaming: boolean;
@@ -38,12 +42,14 @@ interface Props {
   onCycleOpacity: () => void;
   onStart: () => void;
   onStop: () => void;
+  onTogglePause: () => void;
   onExpandFull: () => void;
   t: (vi: string, en: string) => string;
 }
 
 export const MiniSubtitleBar: React.FC<Props> = React.memo(({
   isCapturing,
+  isPaused,
   targetLanguageCode,
   enableLiveTranslation,
   enableSmoothStreaming,
@@ -57,6 +63,7 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
   onCycleOpacity,
   onStart,
   onStop,
+  onTogglePause,
   onExpandFull,
   t,
 }) => {
@@ -122,7 +129,11 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
               </div>
             </div>
           ) : (
-            <span className="mini-caption-muted">{t('Đang lắng nghe...', 'Listening...')}</span>
+            <span className="mini-caption-muted">
+              {isCapturing && isPaused
+                ? t('Đang tạm dừng...', 'Paused...')
+                : t('Đang lắng nghe...', 'Listening...')}
+            </span>
           )}
         </>
       );
@@ -145,7 +156,11 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
               </div>
             </div>
           ) : (
-            <span className="mini-caption-muted">{t('Đang lắng nghe...', 'Listening...')}</span>
+            <span className="mini-caption-muted">
+              {isCapturing && isPaused
+                ? t('Đang tạm dừng...', 'Paused...')
+                : t('Đang lắng nghe...', 'Listening...')}
+            </span>
           )}
         </>
       );
@@ -209,7 +224,7 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
         <div className="mini-group-left">
           <span
             className="status-dot"
-            style={{ background: isCapturing ? '#10b981' : '#667085' }}
+            style={{ background: isCapturing ? (isPaused ? '#f59e0b' : '#10b981') : '#667085' }}
           />
           {!isCapturing ? (
             <button
@@ -221,16 +236,26 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
               <Play size={10} />
             </button>
           ) : (
-            <button
-              type="button"
-              className="mini-play-btn mini-play-stop"
-              onClick={onStop}
-              title={t('Dừng', 'Stop')}
-            >
-              <Square size={9} />
-            </button>
+            <>
+              <button
+                type="button"
+                className="mini-play-btn mini-play-stop"
+                onClick={onStop}
+                title={t('Dừng', 'Stop')}
+              >
+                <Square size={9} />
+              </button>
+              <button
+                type="button"
+                className={`mini-play-btn ${isPaused ? 'mini-play-start' : 'mini-play-pause'}`}
+                onClick={onTogglePause}
+                title={isPaused ? t('Tiếp tục', 'Resume') : t('Tạm dừng', 'Pause')}
+              >
+                {isPaused ? <Play size={10} /> : <Pause size={10} />}
+              </button>
+            </>
           )}
-          <MiniElapsedLabel />
+          <MiniElapsedLabel isPaused={isCapturing && isPaused} />
 
           <div className="mini-tabs" role="tablist">
             <button

@@ -91,14 +91,23 @@ export function buildSummarySetupJSON(params: {
   translationDomainID?: string;
   glossary: string;
   useAudioModality?: boolean;
+  filterOffTopicChatter?: boolean;
 }): string {
   const resolvedCode = (params.targetLanguageCode ?? 'vi').trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
   const domain = resolveTranslationDomain(params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID);
+  const filterOffTopic = params.filterOffTopicChatter ?? false;
 
-  let instructionText = resolvedCode.toLowerCase().startsWith('vi')
-    ? 'Bạn là trợ lý ghi chú cuộc họp theo thời gian thực (real-time meeting key-point note-taker).\nNhiệm vụ: với mỗi khoảng thời gian (ví dụ 30 giây), chỉ trích xuất 2-4 ý chính quan trọng nhất vừa được nói bằng tiếng Việt thật súc tích theo từng point, KHÔNG viết lại hay lặp lại các đoạn cũ.'
-    : `You are a real-time meeting key-point note-taker.\nTask: for each meeting interval (e.g., 30 seconds), extract ONLY the 2-4 most important newly spoken key points in concise ${targetName} bullet points. NEVER rewrite or repeat earlier intervals.`;
+  let instructionText: string;
+  if (resolvedCode.toLowerCase().startsWith('vi')) {
+    instructionText = filterOffTopic
+      ? 'Bạn là trợ lý ghi chú cuộc họp theo thời gian thực (real-time meeting key-point note-taker).\nNhiệm vụ: với mỗi khoảng thời gian (ví dụ 30 giây), chỉ trích xuất 1-4 ý chính quan trọng nhất vừa được nói bằng tiếng Việt thật súc tích theo từng point, KHÔNG viết lại hay lặp lại các đoạn cũ.\nBỘ LỌC NHIỄU CUỘC HỌP (CHẾ ĐỘ LỌC CHỦ ĐỘNG):\n- Chỉ bỏ qua những đoạn RÕ RÀNG không phải nội dung trao đổi chính: kiểm tra kỹ thuật cuộc gọi ("nghe rõ không", "thấy màn hình chưa", mic/loa/mạng lag), chào hỏi đợi mọi người vào họp, hoặc chuyện tán gẫu riêng tư xen ngang lạc hoàn toàn khỏi mạch cuộc họp (ăn trưa, thời tiết, nói chuyện với người bên cạnh).\n- Nếu trong đoạn có ý chính trao đổi: chỉ tóm tắt các ý chính đó.\n- Quy tắc an toàn: nếu phân vân hoặc câu chuyện có thể là nội dung chính đang trao đổi, HÃY TÓM TẮT bình thường — chỉ trả về `[SKIP]` khi chắc chắn 100% cả đoạn chỉ toàn kiểm tra mic/màn hình, chào hỏi đợi người hoặc tán gẫu xen ngang không liên quan.'
+      : 'Bạn là trợ lý ghi chú cuộc họp theo thời gian thực (real-time meeting key-point note-taker).\nNhiệm vụ: với mỗi khoảng thời gian (ví dụ 30 giây), chỉ trích xuất 2-4 ý chính quan trọng nhất vừa được nói bằng tiếng Việt thật súc tích theo từng point, KHÔNG viết lại hay lặp lại các đoạn cũ.';
+  } else {
+    instructionText = filterOffTopic
+      ? `You are a real-time meeting key-point note-taker.\nTask: for each meeting interval (e.g., 30 seconds), extract ONLY the 1-4 most important newly spoken key points in concise ${targetName} bullet points. NEVER rewrite or repeat earlier intervals.\nOFF-TOPIC NOISE FILTER (OPT-IN MODE):\n- Ignore ONLY unmistakable non-meeting filler: technical call checks ("can you hear me", "can you see my screen", mic/speaker/lag checks), opening/closing waiting-room pleasantries, and obvious personal side-chatter unrelated to the ongoing discussion (lunch, weather, talking to someone nearby).\n- If mixed, summarize the relevant discussion points.\n- Safety rule: if unsure or if the conversation may be the main topic being discussed, SUMMARIZE it normally — output ONLY \`[SKIP]\` ONLY when 100% certain the entire interval is pure mic/screen checks, waiting-room pleasantries, or unrelated side chatter.`
+      : `You are a real-time meeting key-point note-taker.\nTask: for each meeting interval (e.g., 30 seconds), extract ONLY the 2-4 most important newly spoken key points in concise ${targetName} bullet points. NEVER rewrite or repeat earlier intervals.`;
+  }
 
   if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
     instructionText += `\n\nDomain context: ${domain.englishName}. Use accurate ${domain.englishName} terminology in ${targetName}. ${domain.promptGuidance}`;
@@ -141,11 +150,17 @@ export function buildIntervalNotesPrompt(params: {
   targetLanguageCode?: string;
   translationDomainID?: string;
   plainSpokenStyle?: boolean;
+  recentWorkBullets?: string[];
+  filterOffTopicChatter?: boolean;
 }): string {
   const resolvedCode = (params.targetLanguageCode ?? 'vi').trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
   const domain = resolveTranslationDomain(params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID);
+  const filterOffTopic = params.filterOffTopicChatter ?? false;
 
+  const cleanWork = filterOffTopic
+    ? (params.recentWorkBullets ?? []).map((s) => s.trim()).filter(Boolean)
+    : [];
   const contextText = params.previousContextLines.map((s) => s.trim()).filter(Boolean).join('\n');
   const windowText = params.windowLines.map((s) => s.trim()).filter(Boolean).join('\n');
   const cleanGlossary = params.glossary.trim();
@@ -153,29 +168,55 @@ export function buildIntervalNotesPrompt(params: {
   const parts: string[] = [];
 
   if (isVI) {
-    parts.push(
-      params.plainSpokenStyle
-        ? `Hãy tóm tắt CHỈ những ý chính mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 2 đến 4 câu tiếng Việt cực ngắn gọn (mỗi câu là 1 ý chính độc lập), giữ nguyên thuật ngữ chuyên ngành cần thiết. Không cần câu mở đầu hay kết thúc, không dùng ký tự Markdown.`
-        : `Hãy note CHỈ các ý chính mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 2 đến 4 gạch đầu dòng tiếng Việt thật ngắn gọn (mỗi dòng bắt đầu bằng \`- \`), giữ nguyên thuật ngữ chuyên ngành cần thiết. Không thêm tiêu đề hay lời dẫn.`
-    );
+    if (filterOffTopic) {
+      parts.push(
+        params.plainSpokenStyle
+          ? `Hãy tóm tắt CHỈ những ý chính quan trọng mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 1 đến 4 câu tiếng Việt cực ngắn gọn (mỗi câu là 1 ý chính độc lập), giữ nguyên thuật ngữ chuyên ngành cần thiết. Bỏ qua phần kiểm tra mic/màn hình, chào hỏi đợi người và chuyện tán gẫu xen ngang rõ ràng. Quy tắc an toàn: nếu phân vân hoặc câu chuyện có thể là nội dung chính đang trao đổi, HÃY TÓM TẮT bình thường — chỉ nói đúng từ \`SKIP\` khi chắc chắn 100% cả đoạn chỉ toàn kiểm tra mic/màn hình, chào hỏi đợi người hoặc tán gẫu xen ngang không liên quan. Không thêm lời dẫn, không dùng ký tự Markdown.`
+          : `Hãy note CHỈ các ý chính quan trọng mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 1 đến 4 gạch đầu dòng tiếng Việt thật ngắn gọn (mỗi dòng bắt đầu bằng \`- \`), giữ nguyên thuật ngữ chuyên ngành cần thiết. Bỏ qua phần kiểm tra mic/màn hình, chào hỏi đợi người và chuyện tán gẫu xen ngang rõ ràng. Quy tắc an toàn: nếu phân vân hoặc câu chuyện có thể là nội dung chính đang trao đổi, HÃY TÓM TẮT bình thường — chỉ trả về đúng \`[SKIP]\` khi chắc chắn 100% cả đoạn chỉ toàn kiểm tra mic/màn hình, chào hỏi đợi người hoặc tán gẫu xen ngang không liên quan. Không thêm tiêu đề hay lời dẫn.`
+      );
+    } else {
+      parts.push(
+        params.plainSpokenStyle
+          ? `Hãy tóm tắt CHỈ những ý chính mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 2 đến 4 câu tiếng Việt cực ngắn gọn (mỗi câu là 1 ý chính độc lập), giữ nguyên thuật ngữ chuyên ngành cần thiết. Không cần câu mở đầu hay kết thúc, không dùng ký tự Markdown.`
+          : `Hãy note CHỈ các ý chính mới được nói trong khung thời gian [${params.timeRangeLabel}] thành 2 đến 4 gạch đầu dòng tiếng Việt thật ngắn gọn (mỗi dòng bắt đầu bằng \`- \`), giữ nguyên thuật ngữ chuyên ngành cần thiết. Không thêm tiêu đề hay lời dẫn.`
+      );
+    }
     if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
       parts.push(`Chuyên ngành cuộc họp: ${domain.displayName} (${domain.englishName}). ${domain.promptGuidance}`);
     }
     if (cleanGlossary) parts.push(`Glossary/Ngữ cảnh:\n${cleanGlossary}`);
+    if (cleanWork.length > 0) {
+      parts.push(
+        `Mạch chủ đề gần nhất (CHỈ dùng làm neo chủ đề để nhận biết chuyện xen ngang lạc đề, KHÔNG tóm tắt lại):\n- ${cleanWork.join('\n- ')}`
+      );
+    }
     if (contextText) {
       parts.push(`Ngữ cảnh 5–10 giây ngay trước đó (CHỈ dùng để hiểu mạch câu/đại từ, TUYỆT ĐỐI KHÔNG tóm tắt lại phần này):\n${contextText}`);
     }
     parts.push(`Nội dung chính cần tóm tắt trong đoạn [${params.timeRangeLabel}]:\n${windowText}`);
   } else {
-    parts.push(
-      params.plainSpokenStyle
-        ? `Summarize ONLY the new key points spoken in [${params.timeRangeLabel}] into 2 to 4 ultra-concise ${targetName} sentences (each sentence = 1 independent key point). No intro/outro filler and no Markdown symbols.`
-        : `Summarize ONLY the new key points spoken in [${params.timeRangeLabel}] into 2 to 4 concise ${targetName} bullet points (each line starting with \`- \`). No titles or intro filler.`
-    );
+    if (filterOffTopic) {
+      parts.push(
+        params.plainSpokenStyle
+          ? `Summarize ONLY the new relevant key points spoken in [${params.timeRangeLabel}] into 1 to 4 ultra-concise ${targetName} sentences (each sentence = 1 independent key point). Ignore unmistakable mic/screen checks, waiting-room pleasantries, and obvious unrelated side chatter. Safety rule: if unsure or if the conversation may be the main topic being discussed, SUMMARIZE it normally — output ONLY the word \`SKIP\` ONLY when 100% certain the entire segment is pure mic/screen checks, waiting-room greetings, or unrelated side chatter. No intro/outro filler and no Markdown symbols.`
+          : `Summarize ONLY the new relevant key points spoken in [${params.timeRangeLabel}] into 1 to 4 concise ${targetName} bullet points (each line starting with \`- \`). Ignore unmistakable mic/screen checks, waiting-room pleasantries, and obvious unrelated side chatter. Safety rule: if unsure or if the conversation may be the main topic being discussed, SUMMARIZE it normally — output ONLY \`[SKIP]\` ONLY when 100% certain the entire segment is pure mic/screen checks, waiting-room greetings, or unrelated side chatter. No titles or intro filler.`
+      );
+    } else {
+      parts.push(
+        params.plainSpokenStyle
+          ? `Summarize ONLY the new key points spoken in [${params.timeRangeLabel}] into 2 to 4 ultra-concise ${targetName} sentences (each sentence = 1 independent key point). No intro/outro filler and no Markdown symbols.`
+          : `Summarize ONLY the new key points spoken in [${params.timeRangeLabel}] into 2 to 4 concise ${targetName} bullet points (each line starting with \`- \`). No titles or intro filler.`
+      );
+    }
     if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
       parts.push(`Domain context: ${domain.englishName}. Use accurate ${domain.englishName} terminology in ${targetName}. ${domain.promptGuidance}`);
     }
     if (cleanGlossary) parts.push(`Glossary/Context:\n${cleanGlossary}`);
+    if (cleanWork.length > 0) {
+      parts.push(
+        `Recent discussion context (ONLY use as a topic anchor to distinguish the main topic from unrelated side talk, DO NOT re-summarize):\n- ${cleanWork.join('\n- ')}`
+      );
+    }
     if (contextText) {
       parts.push(`Previous 5–10s context (ONLY for continuity/pronoun resolution, DO NOT summarize this part):\n${contextText}`);
     }
@@ -192,20 +233,23 @@ export function buildStageCompressionPrompt(params: {
   targetLanguageCode?: string;
   translationDomainID?: string;
   plainSpokenStyle?: boolean;
+  filterOffTopicChatter?: boolean;
 }): string {
   const resolvedCode = (params.targetLanguageCode ?? 'vi').trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
   const domain = resolveTranslationDomain(params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID);
+  const filterOffTopic = params.filterOffTopicChatter ?? false;
   const cleanNotes = params.intervalNotesText.map((s) => s.trim()).filter(Boolean).join('\n');
   const cleanGlossary = params.glossary.trim();
   const isVI = resolvedCode.toLowerCase().startsWith('vi');
   const parts: string[] = [];
 
   if (isVI) {
+    const filterClause = filterOffTopic ? ', loại bỏ các đoạn test mic hoặc tán gẫu xen ngang nếu còn sót,' : '';
     parts.push(
       params.plainSpokenStyle
-        ? `Hãy tổng hợp chuỗi ghi chú cuộc họp trong Chặng ${params.stageIndex} [${params.timeRangeLabel}] thành 3 đến 5 câu tiếng Việt cực ngắn gọn (mỗi câu là 1 ý cốt lõi). Tập trung vào quyết định, vướng mắc, mốc thời gian, người phụ trách và số liệu, giữ nguyên thuật ngữ chuyên ngành cần thiết. Không mở đầu/kết thúc, không dùng ký tự Markdown.`
-        : `Hãy tổng hợp chuỗi ghi chú cuộc họp trong Chặng ${params.stageIndex} [${params.timeRangeLabel}] thành 3 đến 5 gạch đầu dòng tiếng Việt cô đọng nhất (mỗi dòng bắt đầu bằng \`- \`). Tập trung vào quyết định đã chốt, vướng mắc, mốc thời gian, người phụ trách và số liệu; giữ nguyên thuật ngữ chuyên ngành cần thiết. Không thêm tiêu đề hay lời dẫn.`
+        ? `Hãy tổng hợp chuỗi ghi chú cuộc họp trong Chặng ${params.stageIndex} [${params.timeRangeLabel}] thành 3 đến 5 câu tiếng Việt cực ngắn gọn (mỗi câu là 1 ý cốt lõi). Tập trung vào quyết định, vướng mắc, mốc thời gian, người phụ trách và số liệu${filterClause} giữ nguyên thuật ngữ chuyên ngành cần thiết. Không mở đầu/kết thúc, không dùng ký tự Markdown.`
+        : `Hãy tổng hợp chuỗi ghi chú cuộc họp trong Chặng ${params.stageIndex} [${params.timeRangeLabel}] thành 3 đến 5 gạch đầu dòng tiếng Việt cô đọng nhất (mỗi dòng bắt đầu bằng \`- \`). Tập trung vào quyết định đã chốt, vướng mắc, mốc thời gian, người phụ trách và số liệu${filterClause}; giữ nguyên thuật ngữ chuyên ngành cần thiết. Không thêm tiêu đề hay lời dẫn.`
     );
     if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
       parts.push(`Chuyên ngành cuộc họp: ${domain.displayName} (${domain.englishName}). ${domain.promptGuidance}`);
@@ -213,10 +257,11 @@ export function buildStageCompressionPrompt(params: {
     if (cleanGlossary) parts.push(`Glossary/Ngữ cảnh:\n${cleanGlossary}`);
     parts.push(`Chi tiết các mốc trong Chặng ${params.stageIndex} [${params.timeRangeLabel}]:\n${cleanNotes}`);
   } else {
+    const filterClause = filterOffTopic ? ' while discarding any stray mic checks or unrelated side chatter' : '';
     parts.push(
       params.plainSpokenStyle
-        ? `Compress the meeting notes from Stage ${params.stageIndex} [${params.timeRangeLabel}] into 3 to 5 ultra-concise ${targetName} sentences (each sentence = 1 core takeaway), focusing on decisions, blockers, timelines, owners, and numbers. No intro/outro and no Markdown symbols.`
-        : `Compress the meeting notes from Stage ${params.stageIndex} [${params.timeRangeLabel}] into 3 to 5 concise ${targetName} bullet points (each starting with \`- \`), focusing on decisions, blockers, timelines, owners, and numbers. Preserve domain terms. No titles or intro filler.`
+        ? `Compress the meeting notes from Stage ${params.stageIndex} [${params.timeRangeLabel}] into 3 to 5 ultra-concise ${targetName} sentences (each sentence = 1 core takeaway), focusing on decisions, blockers, timelines, owners, and numbers${filterClause}. No intro/outro and no Markdown symbols.`
+        : `Compress the meeting notes from Stage ${params.stageIndex} [${params.timeRangeLabel}] into 3 to 5 concise ${targetName} bullet points (each starting with \`- \`), focusing on decisions, blockers, timelines, owners, and numbers${filterClause}. Preserve domain terms. No titles or intro filler.`
     );
     if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
       parts.push(`Domain context: ${domain.englishName}. Use accurate ${domain.englishName} terminology in ${targetName}. ${domain.promptGuidance}`);
@@ -401,15 +446,24 @@ export function buildMeetingMinutesSystemInstruction(params: {
   targetLanguageCode?: string;
   translationDomainID?: string;
   glossary: string;
+  filterOffTopicChatter?: boolean;
 }): string {
   const resolvedCode = (params.targetLanguageCode ?? 'vi').trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
   const domain = resolveTranslationDomain(params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID);
   const isVI = resolvedCode.toLowerCase().startsWith('vi');
+  const filterOffTopic = params.filterOffTopicChatter ?? false;
 
-  let instructionText = isVI
-    ? 'Bạn là thư ký điều hành cấp cao chuyên lập Biên bản cuộc họp (Minutes of Meeting) chuẩn mực doanh nghiệp bằng tiếng Việt.\nNhiệm vụ: từ các tóm tắt cuộc họp, tổng hợp theo chủ đề thành biên bản súc tích, khách quan, mạch lạc và có thể hành động ngay.\nNguyên tắc tuyệt đối: KHÔNG bịa tên người tham dự, deadline, con số hoặc quyết định không có trong dữ liệu nguồn; nếu thiếu người phụ trách hoặc hạn chót thì ghi rõ "Chưa xác định".'
-    : `You are a senior executive meeting secretary producing well-structured, objective, action-oriented Minutes of Meeting (MoM) in ${targetName}.\nTask: synthesize meeting summaries thematically into clear executive minutes.\nStrict rule: NEVER invent attendee names, deadlines, numbers, or decisions not present in the source notes; write "TBD" when an owner or due date is unstated.`;
+  let instructionText: string;
+  if (isVI) {
+    instructionText = filterOffTopic
+      ? 'Bạn là thư ký điều hành cấp cao chuyên lập Biên bản cuộc họp (Minutes of Meeting) chuẩn mực doanh nghiệp bằng tiếng Việt.\nNhiệm vụ: từ các tóm tắt cuộc họp, tổng hợp theo chủ đề thành biên bản súc tích, khách quan, mạch lạc và có thể hành động ngay.\nNguyên tắc lọc nhiễu & biên tập: RÀ SOÁT và LOẠI BỎ TRIỆT ĐỂ mọi chuyện cá nhân, tán gẫu đời thường ngoài lề (ăn uống, thời tiết, gia đình, chuyện riêng tư), xã giao chào hỏi/đợi người vào họp, câu đùa ngoài lề và kiểm tra kỹ thuật mic/màn hình khỏi biên bản; CHỈ giữ lại mục tiêu, thảo luận chính, quyết định và Action Items.\nNguyên tắc tuyệt đối: KHÔNG bịa tên người tham dự, deadline, con số hoặc quyết định không có trong dữ liệu nguồn; nếu thiếu người phụ trách hoặc hạn chót thì ghi rõ "Chưa xác định".'
+      : 'Bạn là thư ký điều hành cấp cao chuyên lập Biên bản cuộc họp (Minutes of Meeting) chuẩn mực doanh nghiệp bằng tiếng Việt.\nNhiệm vụ: từ các tóm tắt cuộc họp, tổng hợp theo chủ đề thành biên bản súc tích, khách quan, mạch lạc và có thể hành động ngay.\nNguyên tắc tuyệt đối: KHÔNG bịa tên người tham dự, deadline, con số hoặc quyết định không có trong dữ liệu nguồn; nếu thiếu người phụ trách hoặc hạn chót thì ghi rõ "Chưa xác định".';
+  } else {
+    instructionText = filterOffTopic
+      ? `You are a senior executive meeting secretary producing well-structured, objective, action-oriented Minutes of Meeting (MoM) in ${targetName}.\nTask: synthesize meeting summaries thematically into clear executive minutes.\nEditorial noise filter: Screen out and EXCLUDE residual unrelated personal chatter, casual waiting-room greetings, off-topic jokes, and mic/screen checks from source notes or fallback transcripts; retain all substantive discussions, decisions, risks, and Action Items.\nStrict rule: NEVER invent attendee names, deadlines, numbers, or decisions not present in the source notes; write "TBD" when an owner or due date is unstated.`
+      : `You are a senior executive meeting secretary producing well-structured, objective, action-oriented Minutes of Meeting (MoM) in ${targetName}.\nTask: synthesize meeting summaries thematically into clear executive minutes.\nStrict rule: NEVER invent attendee names, deadlines, numbers, or decisions not present in the source notes; write "TBD" when an owner or due date is unstated.`;
+  }
 
   if (domain.id !== DEFAULT_TRANSLATION_DOMAIN_ID) {
     instructionText += `\n\nDomain specialty: ${domain.englishName}. Use accurate ${domain.englishName} terminology in ${targetName}. ${domain.promptGuidance}`;
@@ -428,6 +482,7 @@ export function buildMeetingMinutesPrompt(params: {
   questionHistoryText: string[];
   metadata: MeetingMinutesMetadata;
   glossary: string;
+  filterOffTopicChatter?: boolean;
 }): string {
   const resolvedCode = params.metadata.targetLanguageCode.trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
@@ -487,6 +542,14 @@ export function buildMeetingMinutesPrompt(params: {
   if (cleanAttendees) parts.push(`Known attendees/participants: ${cleanAttendees}`);
   if (cleanGlossary) parts.push(`Glossary/Context:\n${cleanGlossary}`);
 
+  if (params.filterOffTopicChatter) {
+    parts.push(
+      isVI
+        ? 'Lưu ý biên tập: Bỏ qua mọi chi tiết tán gẫu ngoài lề không liên quan, chào hỏi đợi người hoặc kiểm tra mic/màn hình nếu còn sót trong dữ liệu nguồn.'
+        : 'Editorial filter: Omit any residual unrelated side small talk, waiting-room greetings, or mic/screen checks if present in the source data.'
+    );
+  }
+
   const cleanStages = params.stageSummariesText.map((s) => s.trim()).filter(Boolean);
   if (cleanStages.length > 0) {
     parts.push('Stage summaries (high-level chronological blocks):\n' + cleanStages.join('\n'));
@@ -520,11 +583,13 @@ export function buildMeetingMinutesGenerateContentBody(params: {
   questionHistoryText: string[];
   metadata: MeetingMinutesMetadata;
   glossary: string;
+  filterOffTopicChatter?: boolean;
 }): string {
   const systemInstruction = buildMeetingMinutesSystemInstruction({
     targetLanguageCode: params.targetLanguageCode,
     translationDomainID: params.translationDomainID,
     glossary: params.glossary,
+    filterOffTopicChatter: params.filterOffTopicChatter,
   });
   const prompt = buildMeetingMinutesPrompt({
     stageSummariesText: params.stageSummariesText,
@@ -533,6 +598,7 @@ export function buildMeetingMinutesGenerateContentBody(params: {
     questionHistoryText: params.questionHistoryText,
     metadata: params.metadata,
     glossary: params.glossary,
+    filterOffTopicChatter: params.filterOffTopicChatter,
   });
 
   const isGemmaModel = (params.model ?? 'gemini-4-hydrogen').trim().toLowerCase().includes('gemma');

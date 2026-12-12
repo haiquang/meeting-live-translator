@@ -26,6 +26,7 @@ public final class MeetingTelemetryStore: ObservableObject {
 @MainActor
 public final class MeetingSessionViewModel: ObservableObject {
     @Published public var isRunning: Bool = false
+    @Published public var isPaused: Bool = false
     public let telemetry = MeetingTelemetryStore()
 
     public var elapsedSeconds: Int {
@@ -150,7 +151,7 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         audioCapture.onUnexpectedStop = { [weak self] reason in
             Task { @MainActor in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 self.shouldResumeAfterWake = true
                 self.pauseForSystemInterruption(
                     notice: self.settings.appLanguage.format(
@@ -207,6 +208,9 @@ public final class MeetingSessionViewModel: ObservableObject {
                       let idx = self.summaryNotes.firstIndex(where: { $0.id == noteID }) else {
                     return
                 }
+                if self.settings.filterOffTopicChatter && SummaryBulletParser.isStreamingSkipPrefix(partialText) {
+                    return
+                }
                 self.summaryNotes[idx].rawText = partialText
                 let parsed = SummaryBulletParser.parseBullets(from: partialText)
                 if !parsed.isEmpty {
@@ -218,15 +222,22 @@ public final class MeetingSessionViewModel: ObservableObject {
         summaryClient.onSummaryComplete = { [weak self] finalText in
             Task { @MainActor in
                 guard let self else { return }
+                let trimmedFinal = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsed = SummaryBulletParser.parseBullets(from: finalText)
+                let isSkipped = (self.settings.filterOffTopicChatter && SummaryBulletParser.isSkippedInterval(finalText))
+                    || (parsed.isEmpty && trimmedFinal.isEmpty)
+
                 if let noteID = self.pendingNoteID,
                    let idx = self.summaryNotes.firstIndex(where: { $0.id == noteID }) {
-                    let parsed = SummaryBulletParser.parseBullets(from: finalText)
-                    self.summaryNotes[idx].rawText = finalText
-                    self.summaryNotes[idx].bullets = parsed
-                    self.summaryNotes[idx].isFinal = true
+                    if isSkipped {
+                        self.summaryNotes.remove(at: idx)
+                    } else {
+                        self.summaryNotes[idx].rawText = finalText
+                        self.summaryNotes[idx].bullets = parsed
+                        self.summaryNotes[idx].isFinal = true
+                    }
                 }
                 self.isUpdatingSummary = false
-                self.lastSummaryUpdatedAt = Date()
                 if let count = self.pendingSummaryTargetCount {
                     self.lastSummarizedENCount = count
                 }
@@ -240,6 +251,12 @@ public final class MeetingSessionViewModel: ObservableObject {
                 self.pendingSummaryTargetCount = nil
                 self.pendingSummaryTargetTail = nil
                 self.pendingWindowEndElapsed = nil
+
+                if isSkipped {
+                    return
+                }
+
+                self.lastSummaryUpdatedAt = Date()
                 self.hasUnsavedChanges = true
                 self.triggerAutoSaveIfNeeded()
                 self.maybeCompressStageIfNeeded()
@@ -365,7 +382,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         settings.$targetLanguageCode
             .dropFirst()
             .sink { [weak self] newLanguageCode in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 let key = self.settings.trimmedAPIKey
                 guard !key.isEmpty else { return }
 
@@ -385,7 +402,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                     model: self.settings.summaryModel,
                     targetLanguageCode: newLanguageCode,
                     translationDomainID: self.settings.effectiveSummaryDomainID,
-                    glossary: self.settings.glossaryContext
+                    glossary: self.settings.glossaryContext,
+                    filterOffTopicChatter: self.settings.filterOffTopicChatter
                 )
 
                 self.refinerClient.disconnect()
@@ -404,7 +422,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         settings.$translationDomainID
             .dropFirst()
             .sink { [weak self] newDomainID in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 let key = self.settings.trimmedAPIKey
                 guard !key.isEmpty else { return }
 
@@ -425,7 +443,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                         model: self.settings.summaryModel,
                         targetLanguageCode: self.settings.targetLanguageCode,
                         translationDomainID: newDomainID,
-                        glossary: self.settings.glossaryContext
+                        glossary: self.settings.glossaryContext,
+                        filterOffTopicChatter: self.settings.filterOffTopicChatter
                     )
                 } else {
                     self.summaryClient.connect(
@@ -433,7 +452,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                         model: self.settings.summaryModel,
                         targetLanguageCode: self.settings.targetLanguageCode,
                         translationDomainID: TranslationDomain.defaultID,
-                        glossary: self.settings.glossaryContext
+                        glossary: self.settings.glossaryContext,
+                        filterOffTopicChatter: self.settings.filterOffTopicChatter
                     )
                 }
 
@@ -455,7 +475,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         settings.$enableLiveTranslation
             .dropFirst()
             .sink { [weak self] enabled in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 let key = self.settings.trimmedAPIKey
                 guard !key.isEmpty else { return }
 
@@ -490,7 +510,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                     model: self.settings.summaryModel,
                     targetLanguageCode: self.settings.targetLanguageCode,
                     translationDomainID: self.settings.effectiveSummaryDomainID,
-                    glossary: self.settings.glossaryContext
+                    glossary: self.settings.glossaryContext,
+                    filterOffTopicChatter: self.settings.filterOffTopicChatter
                 )
             }
             .store(in: &cancellables)
@@ -505,7 +526,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         settings.$translateModel
             .dropFirst()
             .sink { [weak self] newModel in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 let trimmed = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = self.settings.trimmedAPIKey
                 guard !trimmed.isEmpty, !key.isEmpty else { return }
@@ -525,7 +546,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         settings.$summaryModel
             .dropFirst()
             .sink { [weak self] newModel in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 let trimmed = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = self.settings.trimmedAPIKey
                 guard !trimmed.isEmpty, !key.isEmpty else { return }
@@ -536,7 +557,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                     model: trimmed,
                     targetLanguageCode: self.settings.targetLanguageCode,
                     translationDomainID: self.settings.effectiveSummaryDomainID,
-                    glossary: self.settings.glossaryContext
+                    glossary: self.settings.glossaryContext,
+                    filterOffTopicChatter: self.settings.filterOffTopicChatter
                 )
 
                 self.refinerClient.disconnect()
@@ -551,6 +573,25 @@ public final class MeetingSessionViewModel: ObservableObject {
                 }
 
                 self.questionClient.disconnect()
+            }
+            .store(in: &cancellables)
+
+        settings.$filterOffTopicChatter
+            .dropFirst()
+            .sink { [weak self] enabled in
+                guard let self, self.isRunning, !self.isPaused else { return }
+                let key = self.settings.trimmedAPIKey
+                guard !key.isEmpty else { return }
+
+                self.summaryClient.disconnect()
+                self.summaryClient.connect(
+                    apiKey: key,
+                    model: self.settings.summaryModel,
+                    targetLanguageCode: self.settings.targetLanguageCode,
+                    translationDomainID: self.settings.effectiveSummaryDomainID,
+                    glossary: self.settings.glossaryContext,
+                    filterOffTopicChatter: enabled
+                )
             }
             .store(in: &cancellables)
     }
@@ -593,6 +634,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         resetAllClientTransports()
 
         errorBanner = nil
+        isPaused = false
         isRunning = true
         sessionStartedAt = sessionStartedAt ?? Date()
         sessionEndedAt = nil
@@ -615,7 +657,8 @@ public final class MeetingSessionViewModel: ObservableObject {
             model: settings.summaryModel,
             targetLanguageCode: settings.targetLanguageCode,
             translationDomainID: settings.effectiveSummaryDomainID,
-            glossary: settings.glossaryContext
+            glossary: settings.glossaryContext,
+            filterOffTopicChatter: settings.filterOffTopicChatter
         )
 
         if settings.enableLiveTranslation && settings.enableContextRefiner {
@@ -669,7 +712,9 @@ public final class MeetingSessionViewModel: ObservableObject {
         pendingWakeResumeTask?.cancel()
         pendingWakeResumeTask = nil
 
+        isPaused = false
         isRunning = false
+        audioLevel = 0
         sessionEndedAt = Date()
         stopTimers()
         finalizeActiveEntries()
@@ -688,10 +733,117 @@ public final class MeetingSessionViewModel: ObservableObject {
         }
     }
 
+    public func togglePauseResume() {
+        guard isRunning else { return }
+        if isPaused {
+            resume()
+        } else {
+            pause()
+        }
+    }
+
+    public func pause() {
+        guard isRunning, !isPaused else { return }
+        isPaused = true
+        audioLevel = 0
+        stopTimers()
+        finalizeActiveEntries()
+        triggerAutoSaveIfNeeded(force: true)
+
+        translateClient.disconnect()
+        refinerClient.disconnect()
+        if !isUpdatingSummary && !isCompressingStage {
+            summaryClient.disconnect()
+        }
+
+        let previousTask = audioLifecycleTask
+        audioLifecycleTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            await self?.audioCapture.stop()
+        }
+    }
+
+    public func resume() {
+        guard isRunning, isPaused else { return }
+        let key = settings.trimmedAPIKey
+        guard !key.isEmpty else {
+            errorBanner = settings.appLanguage.text(
+                "Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi tiếp tục.",
+                "Please enter your Gemini API Key in Settings before resuming."
+            )
+            return
+        }
+
+        isPaused = false
+        errorBanner = nil
+
+        translateClient.connect(
+            apiKey: key,
+            model: settings.translateModel,
+            targetLanguageCode: settings.targetLanguageCode,
+            translationDomainID: settings.translationDomainID,
+            glossary: settings.glossaryContext,
+            enableTranslationOutput: settings.enableLiveTranslation
+        )
+
+        summaryClient.connect(
+            apiKey: key,
+            model: settings.summaryModel,
+            targetLanguageCode: settings.targetLanguageCode,
+            translationDomainID: settings.effectiveSummaryDomainID,
+            glossary: settings.glossaryContext,
+            filterOffTopicChatter: settings.filterOffTopicChatter
+        )
+
+        if settings.enableLiveTranslation && settings.enableContextRefiner {
+            refinerClient.connect(
+                apiKey: key,
+                model: settings.summaryModel,
+                targetLanguageCode: settings.targetLanguageCode,
+                translationDomainID: settings.translationDomainID,
+                glossary: settings.glossaryContext
+            )
+        }
+
+        startTimers()
+
+        let previousTask = audioLifecycleTask
+        let captureSource = selectedSource
+        let captureMic = settings.captureMicrophone
+        let silenceGate = settings.enableSilenceGate
+
+        audioLifecycleTask = Task { @MainActor [weak self] in
+            await previousTask?.value
+            guard let self, self.isRunning, !self.isPaused else { return }
+            do {
+                try await self.audioCapture.start(
+                    source: captureSource,
+                    captureMicrophone: captureMic,
+                    enableSilenceGate: silenceGate
+                )
+            } catch {
+                guard self.isRunning, !self.isPaused else { return }
+                self.isPaused = true
+                self.audioLevel = 0
+                self.stopTimers()
+                self.translateClient.disconnect()
+                self.refinerClient.disconnect()
+                if !self.isUpdatingSummary && !self.isCompressingStage {
+                    self.summaryClient.disconnect()
+                }
+                self.errorBanner = self.settings.appLanguage.format(
+                    "Không thể thu âm hệ thống: {0}. Hãy cấp quyền Screen & System Audio Recording trong System Settings > Privacy & Security.",
+                    "Unable to capture system audio: {0}. Please grant Screen & System Audio Recording permission in System Settings > Privacy & Security.",
+                    error.localizedDescription
+                )
+            }
+        }
+    }
+
     public func handleSystemWillSleep() {
         pendingWakeResumeTask?.cancel()
         pendingWakeResumeTask = nil
-        if isRunning {
+        if isRunning && !isPaused {
             shouldResumeAfterWake = true
             pauseForSystemInterruption(notice: nil)
         } else {
@@ -716,7 +868,9 @@ public final class MeetingSessionViewModel: ObservableObject {
     }
 
     private func pauseForSystemInterruption(notice: String?) {
+        isPaused = false
         isRunning = false
+        audioLevel = 0
         stopTimers()
         finalizeActiveEntries()
         resetInFlightOperationState()
@@ -815,7 +969,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                 let becameSatisfied = isSatisfied && !self.lastNetworkSatisfied
                 self.lastNetworkSatisfied = isSatisfied
                 guard becameSatisfied else { return }
-                if self.isRunning {
+                if self.isRunning && !self.isPaused {
                     self.recoverNetworkConnections()
                 } else if self.shouldResumeAfterWake && self.pendingWakeResumeTask == nil {
                     self.handleSystemDidWake()
@@ -871,6 +1025,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         hasUnsavedChanges = false
         lastPeriodicAutoSaveElapsed = 0
         elapsedSeconds = 0
+        isPaused = false
         sessionStartedAt = isRunning ? Date() : nil
         errorBanner = nil
         minutesClient.cancel()
@@ -887,6 +1042,16 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         guard let payload = buildWindowPayload(allowAllIfEmptyNotes: manual && summaryNotes.isEmpty) else {
             return
+        }
+
+        let topicAnchorBullets: [String]
+        if settings.filterOffTopicChatter {
+            let recentFinalized = summaryNotes.filter { $0.isFinal }.suffix(3).flatMap { $0.bullets }
+            topicAnchorBullets = recentFinalized.isEmpty
+                ? Array((stageSummaries.last?.bullets ?? []).suffix(5))
+                : Array(recentFinalized.suffix(5))
+        } else {
+            topicAnchorBullets = []
         }
 
         let windowEnd = max(lastSummaryWindowElapsed + 1, elapsedSeconds)
@@ -914,8 +1079,38 @@ public final class MeetingSessionViewModel: ObservableObject {
             timeRangeLabel: note.timeRangeLabel,
             previousContextLines: payload.previousContextLines,
             windowLines: payload.windowLines,
-            glossary: settings.glossaryContext
+            glossary: settings.glossaryContext,
+            recentWorkBullets: topicAnchorBullets,
+            filterOffTopicChatter: settings.filterOffTopicChatter
         )
+    }
+
+    public func deleteSummaryNote(id: UUID) {
+        guard let idx = summaryNotes.firstIndex(where: { $0.id == id }) else { return }
+        if pendingNoteID == id {
+            pendingNoteID = nil
+            pendingSummaryTargetCount = nil
+            pendingSummaryTargetTail = nil
+            pendingWindowEndElapsed = nil
+            isUpdatingSummary = false
+        }
+
+        let finalizedBefore = summaryNotes[0..<idx].filter { $0.isFinal }.count
+        let wasFinal = summaryNotes[idx].isFinal
+        summaryNotes.remove(at: idx)
+
+        if wasFinal && finalizedBefore < compressedSummaryNoteCount {
+            compressedSummaryNoteCount = max(0, compressedSummaryNoteCount - 1)
+        }
+        compressedSummaryNoteCount = min(compressedSummaryNoteCount, summaryNotes.filter { $0.isFinal }.count)
+
+        if var range = pendingStageRange, idx < range.targetCount {
+            range.targetCount = max(compressedSummaryNoteCount, range.targetCount - 1)
+            pendingStageRange = range
+        }
+
+        hasUnsavedChanges = true
+        triggerAutoSaveIfNeeded(force: true)
     }
 
     public func sendQuestionIdea(_ rawText: String) {
@@ -1119,6 +1314,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         let shouldAutoSave = settings.enableAutoSave
         let targetLang = settings.targetLanguageCode
         let configuredDomainID = settings.translationDomainID
+        let filterOffTopic = settings.filterOffTopicChatter
         let modelID = settings.minutesModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? GeminiMinutesClient.defaultPrimaryModel
             : settings.minutesModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1198,6 +1394,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                         questionHistoryText: questionTopics,
                         metadata: metadata,
                         glossary: glossary,
+                        filterOffTopicChatter: filterOffTopic,
                         onStatusUpdate: { [weak self] statusText in
                             Task { @MainActor [weak self] in
                                 self?.minutesStatusMessage = statusText
@@ -1338,6 +1535,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                     questionHistoryText: questionTopics,
                     metadata: metadata,
                     glossary: glossary,
+                    filterOffTopicChatter: filterOffTopic,
                     onStatusUpdate: { [weak self] statusText in
                         Task { @MainActor [weak self] in
                             self?.minutesStatusMessage = statusText
@@ -1438,7 +1636,8 @@ public final class MeetingSessionViewModel: ObservableObject {
     }
 
     private func triggerAutoSaveIfNeeded(force: Bool = false) {
-        guard settings.enableAutoSave, force || hasUnsavedChanges, hasSessionContent else {
+        let shouldPersistEmptyFile = force && currentAutoSaveFileURL != nil
+        guard settings.enableAutoSave, force || hasUnsavedChanges, hasSessionContent || shouldPersistEmptyFile else {
             return
         }
         let markdown = exportMarkdown()
@@ -1465,7 +1664,8 @@ public final class MeetingSessionViewModel: ObservableObject {
     private func maybeCompressStageIfNeeded() {
         guard !isUpdatingSummary,
               !isCompressingStage,
-              isRunning else {
+              isRunning,
+              !isPaused else {
             return
         }
         let key = settings.trimmedAPIKey
@@ -1503,7 +1703,8 @@ public final class MeetingSessionViewModel: ObservableObject {
             stageIndex: stageIndex,
             timeRangeLabel: timeRangeLabel,
             intervalNotesText: intervalNotesText,
-            glossary: settings.glossaryContext
+            glossary: settings.glossaryContext,
+            filterOffTopicChatter: settings.filterOffTopicChatter
         )
     }
 
@@ -1737,7 +1938,7 @@ public final class MeetingSessionViewModel: ObservableObject {
     }
 
     private func evaluateSummaryWindowIfNeeded(onSentenceEnd: Bool) {
-        guard isRunning, !isUpdatingSummary, !isCompressingStage else { return }
+        guard isRunning, !isPaused, !isUpdatingSummary, !isCompressingStage else { return }
 
         let interval = Int(max(15.0, settings.summaryIntervalSeconds))
         let elapsedSinceLast = elapsedSeconds - lastSummaryWindowElapsed
@@ -1768,7 +1969,7 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, !self.isPaused else { return }
                 self.elapsedSeconds += 1
                 self.evaluateSummaryWindowIfNeeded(onSentenceEnd: false)
                 if self.elapsedSeconds - self.lastPeriodicAutoSaveElapsed >= 60 && self.hasUnsavedChanges {

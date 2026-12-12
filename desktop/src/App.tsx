@@ -52,6 +52,10 @@ export const App: React.FC = () => {
     void s.stopCapture();
   }, [s.stopCapture]);
 
+  const handleTogglePause = React.useCallback(() => {
+    void s.togglePauseCapture();
+  }, [s.togglePauseCapture]);
+
   const handleRefreshSources = React.useCallback(() => {
     void s.refreshAudioSources();
   }, [s.refreshAudioSources]);
@@ -84,10 +88,18 @@ export const App: React.FC = () => {
     void s.exportSessionMarkdown();
   }, [s.exportSessionMarkdown]);
 
+  const handleToggleFilterOffTopic = React.useCallback(
+    (enabled: boolean) => {
+      s.updateSettings({ filterOffTopicChatter: enabled });
+    },
+    [s.updateSettings]
+  );
+
   if (s.isMiniMode) {
     return (
       <MiniSubtitleBar
         isCapturing={s.isCapturing}
+        isPaused={s.isPaused}
         targetLanguageCode={s.settings.targetLanguageCode}
         enableLiveTranslation={s.settings.enableLiveTranslation}
         enableSmoothStreaming={s.settings.enableSmoothStreaming}
@@ -101,6 +113,7 @@ export const App: React.FC = () => {
         onCycleOpacity={handleCycleMiniOpacity}
         onStart={handleStartCapture}
         onStop={handleStopCapture}
+        onTogglePause={handleTogglePause}
         onExpandFull={handleExpandFull}
         t={s.t}
       />
@@ -125,6 +138,7 @@ export const App: React.FC = () => {
       <TopControlBar
         platformOS={s.platformOS}
         isCapturing={s.isCapturing}
+        isPaused={s.isPaused}
         audioSources={s.audioSources}
         selectedSourceID={s.selectedSourceID}
         onSelectSource={s.setSelectedSourceID}
@@ -135,6 +149,7 @@ export const App: React.FC = () => {
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
         onStart={handleStartCapture}
         onStop={handleStopCapture}
+        onTogglePause={handleTogglePause}
         onOpenMinutes={handleOpenMinutes}
         onOpenMiniMode={handleOpenMiniMode}
         canClear={canClear}
@@ -142,6 +157,25 @@ export const App: React.FC = () => {
         onOpenSettings={handleOpenSettings}
         t={s.t}
       />
+
+      {s.isCapturing && s.isPaused && (
+        <div className="banner-strip banner-warning">
+          <span>
+            {s.t(
+              'Đang tạm dừng thu âm & tóm tắt (chuyện riêng / giải lao) — Nhấn "Tiếp tục" khi quay lại nội dung họp.',
+              'Audio capture & summary paused (off-the-record / break) — Click "Resume" when back on topic.'
+            )}
+          </span>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-emerald"
+            style={{ height: 22, padding: '0 10px', fontSize: 11.5 }}
+            onClick={handleTogglePause}
+          >
+            {s.t('Tiếp tục', 'Resume')}
+          </button>
+        </div>
+      )}
 
       {s.errorBanner && (
         <div className="banner-strip banner-error">
@@ -177,6 +211,7 @@ export const App: React.FC = () => {
         targetLanguageCode={s.settings.targetLanguageCode}
         translationDomainID={s.settings.translationDomainID}
         enableLiveTranslation={s.settings.enableLiveTranslation}
+        filterOffTopicChatter={s.settings.filterOffTopicChatter}
         enableSmoothStreaming={s.settings.enableSmoothStreaming}
         summaryIntervalSeconds={s.settings.summaryIntervalSeconds}
         enTranscripts={s.enTranscripts}
@@ -191,7 +226,9 @@ export const App: React.FC = () => {
         onChangeTargetLanguage={s.changeTargetLanguage}
         onChangeDomain={s.changeDomain}
         onToggleLiveTranslation={s.applyLiveTranslationToggle}
+        onToggleFilterOffTopic={handleToggleFilterOffTopic}
         onSendQuestion={s.sendQuestion}
+        onDeleteSummaryNote={s.deleteSummaryNote}
         onExportSessionMarkdown={handleExportSessionMarkdown}
       />
 

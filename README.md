@@ -1,4 +1,4 @@
-# Meeting Live Translator (`v0.3.3`)
+# Meeting Live Translator (`v0.3.4`)
 
 Ứng dụng desktop đa nền tảng cho **macOS** (`SwiftUI` + `ScreenCaptureKit`), **Windows** (`Tauri v2` + WASAPI Loopback) và **Ubuntu / Linux** (`Tauri v2` + PipeWire / PulseAudio Monitor) sử dụng Gemini Live API để ghi nhận transcript theo thời gian thực, dịch trực tiếp đa ngôn ngữ theo chuyên ngành, tóm tắt ý chính theo từng mốc thời gian và gợi ý câu hỏi văn nói cho **mọi phần mềm họp trực tuyến** (Google Meet, Zoom, Microsoft Teams, Slack, Discord, trình duyệt...) mà không cần cài thêm driver âm thanh ảo hay đưa bot vào phòng họp.
 
@@ -27,12 +27,12 @@
 +------------------------------------------------------------------------------+
 ```
 
-## Tính năng nổi bật (`v0.3.3`)
+## Tính năng nổi bật (`v0.3.4`)
 
-- **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn.
+- **Thu âm độc lập với app họp:** Chọn thu toàn bộ âm thanh hệ thống hoặc lọc đúng ứng dụng (Chrome, Arc, Zoom, Teams...). Hỗ trợ bật/tắt thêm Microphone khi cần ghi giọng của bạn, và **Tạm dừng / Tiếp tục** giữa phiên khi nghỉ giải lao hoặc trao đổi riêng tư.
 - **Bố cục 4 vùng rõ ràng:**
   - **Trên trái — Gợi ý câu hỏi:** Nhập ý muốn hỏi bằng tiếng Việt (hoặc ngôn ngữ bạn quen), AI dựa vào tổng kết chặng, ghi chú gần nhất và transcript gốc để tạo 1–2 câu hỏi văn nói đúng ngôn ngữ đang họp.
-  - **Trên phải — Ghi chú ý chính & Tổng kết chặng:** Tự động note 2–4 ý chính mỗi ~30 giây (tự nới `±5–10s` khi người nói chưa hết câu), kèm **Tổng kết chặng** định kỳ cho cuộc họp dài nhiều giờ.
+  - **Trên phải — Ghi chú ý chính & Tổng kết chặng:** Tự động note các ý chính mỗi ~30 giây (tự nới `±5–10s` khi người nói chưa hết câu), hỗ trợ xóa nhanh từng thẻ (`✕`), công tắc **Lọc ngoài lề** (mặc định tắt; khi bật sẽ bỏ qua kiểm tra mic/màn hình và tán gẫu ngoài lề) cùng **Tổng kết chặng** định kỳ cho cuộc họp dài nhiều giờ.
   - **Dưới trái — Transcript gốc (`AUTO`):** Theo dõi liên tục lời thoại gốc theo thời gian thực.
   - **Dưới phải — Dịch trực tiếp:** Hiển thị bản dịch nháp tức thời và tự động chuẩn hóa lại khi dứt câu.
 - **Đa ngôn ngữ & 26 chuyên ngành có tìm kiếm:** Hỗ trợ `Tiếng Việt` (mặc định), `English`, `日本語`, `한국어`, `中文`, `Français`, `Deutsch`, `Español` cùng 26 chuyên ngành (mặc định: **Bình thường**, CNTT/Dev, AI/Data, Cloud/Ops, Bảo mật, ERP/SAP, Tài chính/Ngân hàng, Đầu tư, Pháp lý, Y tế/Dược, Logistics, Sản xuất, BĐS...) — đổi trực tiếp ngay khi đang họp.
@@ -99,7 +99,7 @@ Trên gói miễn phí của Google AI Studio, dữ liệu audio/text gửi lên
 
 ## Lịch sử phiên bản
 
-- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.3.md](docs/releases/v0.3.3.md), [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+- Xem chi tiết từng phiên bản tại [CHANGELOG.md](CHANGELOG.md), [docs/releases/v0.3.4.md](docs/releases/v0.3.4.md), [docs/releases/v0.3.3.md](docs/releases/v0.3.3.md), [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md), [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md), [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md), [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) và [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
 ## Code Signing Policy
 

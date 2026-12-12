@@ -76,6 +76,7 @@ export function useMeetingSession() {
   const [selectedSourceID, setSelectedSourceID] = useState<string>('system-all');
 
   const [isCapturing, setIsCapturing] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -108,7 +109,10 @@ export function useMeetingSession() {
 
   // Refs synced for async callbacks
   const isCapturingRef = useRef(false);
+  const isPausedRef = useRef(false);
   const sessionStartMsRef = useRef<number | null>(null);
+  const pausedAccumulatedMsRef = useRef(0);
+  const pauseStartedAtMsRef = useRef<number | null>(null);
   const currentSessionFilePathRef = useRef<string | null>(null);
   const enRef = useRef<TranscriptEntry[]>([]);
   const viRef = useRef<TranscriptEntry[]>([]);
@@ -116,6 +120,7 @@ export function useMeetingSession() {
   const stagesRef = useRef<StageSummary[]>([]);
   const questionsRef = useRef<QuestionChatMessage[]>([]);
   const lastSummaryTickSecRef = useRef(0);
+  const lastSummaryWallMsRef = useRef<number | null>(null);
   const activeSummaryNoteIDRef = useRef<string | null>(null);
   const lastSummarizedNoteCountRef = useRef(0);
   const lastChunkMsRef = useRef<number>(Date.now());
@@ -127,6 +132,7 @@ export function useMeetingSession() {
   stagesRef.current = stageSummaries;
   questionsRef.current = questionMessages;
   isCapturingRef.current = isCapturing;
+  isPausedRef.current = isPaused;
 
   // Live service clients
   const translateClientRef = useRef<LiveTranslateClient | null>(null);
@@ -163,6 +169,9 @@ export function useMeetingSession() {
       saveSettings(next);
       return next;
     });
+    if ('filterOffTopicChatter' in patch && isCapturingRef.current && !isPausedRef.current) {
+      summaryClientRef.current?.disconnect();
+    }
   }, []);
 
   const resetModelSettingsToDefault = useCallback(() => {
@@ -210,7 +219,8 @@ export function useMeetingSession() {
       enRef.current.length === 0 &&
       viRef.current.length === 0 &&
       notesRef.current.length === 0 &&
-      questionsRef.current.length === 0
+      questionsRef.current.length === 0 &&
+      !currentSessionFilePathRef.current
     ) {
       return;
     }
@@ -517,6 +527,7 @@ export function useMeetingSession() {
     summary.onSummaryDelta = (partial) => {
       const targetID = activeSummaryNoteIDRef.current;
       if (!targetID) return;
+      if (settingsRef.current.filterOffTopicChatter && SummaryBulletParser.isStreamingSkipPrefix(partial)) return;
       const bullets = SummaryBulletParser.parseBullets(partial);
       setSummaryNotes((prev) =>
         prev.map((n) => (n.id === targetID ? { ...n, rawText: partial, bullets } : n))
@@ -528,10 +539,24 @@ export function useMeetingSession() {
       activeSummaryNoteIDRef.current = null;
       if (!targetID) return;
       const bullets = SummaryBulletParser.parseBullets(finalText);
+      const isSkipped =
+        (settingsRef.current.filterOffTopicChatter && SummaryBulletParser.isSkippedInterval(finalText)) ||
+        (bullets.length === 0 && !finalText.trim());
+
+      if (isSkipped) {
+        setSummaryNotes((prev) => {
+          const filtered = prev.filter((n) => n.id !== targetID);
+          notesRef.current = filtered;
+          return filtered;
+        });
+        return;
+      }
+
       setSummaryNotes((prev) => {
         const updated = prev.map((n) =>
           n.id === targetID ? { ...n, rawText: finalText, bullets, isFinal: true } : n
         );
+        notesRef.current = updated;
         // Trigger stage roll-up compression when finalized unrolled notes hit 16
         const unrolled = updated.slice(lastSummarizedNoteCountRef.current);
         if (unrolled.length >= 16) {
@@ -553,6 +578,7 @@ export function useMeetingSession() {
                 (n) => `[${formatTimeRange(n.elapsedStart, n.elapsedEnd)}] ${n.bullets.join('; ')}`
               ),
               glossary: cur.glossaryContext,
+              filterOffTopicChatter: cur.filterOffTopicChatter,
             });
           }
         }
@@ -645,7 +671,7 @@ export function useMeetingSession() {
         setErrorBanner(message);
       });
       const u4 = await PlatformBridge.onAudioStopped(({ message }) => {
-        if (isCapturingRef.current) {
+        if (isCapturingRef.current && !isPausedRef.current) {
           setIsCapturing(false);
           if (message) setErrorBanner(message);
         }
@@ -667,10 +693,10 @@ export function useMeetingSession() {
     lastSummaryTickSecRef.current = nowElapsedSec;
 
     const sessionStartMs = sessionStartMsRef.current ?? Date.now();
-    const preRollSec = Math.max(0, startWindowSec - 8);
-    const preRollStartMs = sessionStartMs + preRollSec * 1000;
-    const windowStartMs = sessionStartMs + startWindowSec * 1000;
-    const windowEndMs = sessionStartMs + nowElapsedSec * 1000;
+    const windowStartMs = lastSummaryWallMsRef.current ?? (sessionStartMs + startWindowSec * 1000);
+    const windowEndMs = Date.now();
+    lastSummaryWallMsRef.current = windowEndMs;
+    const preRollStartMs = Math.max(sessionStartMs, windowStartMs - 8000);
 
     const filterInWindow = (list: TranscriptEntry[], minMs: number, maxMs: number, inclusiveEnd: boolean) =>
       list
@@ -700,6 +726,19 @@ export function useMeetingSession() {
       false
     );
 
+    let topicAnchorBullets: string[] = [];
+    if (cur.filterOffTopicChatter) {
+      const finalizedWork = notesRef.current
+        .filter((n) => n.isFinal)
+        .slice(-3)
+        .flatMap((n) => n.bullets)
+        .slice(-5);
+      topicAnchorBullets =
+        finalizedWork.length > 0
+          ? finalizedWork
+          : stagesRef.current.slice(-1).flatMap((s) => s.bullets).slice(-5);
+    }
+
     const noteID = uid();
     activeSummaryNoteIDRef.current = noteID;
     setSummaryNotes((prev) => [
@@ -724,14 +763,19 @@ export function useMeetingSession() {
       previousContextLines,
       windowLines,
       glossary: cur.glossaryContext,
+      recentWorkBullets: topicAnchorBullets,
+      filterOffTopicChatter: cur.filterOffTopicChatter,
     });
   }, []);
 
   useEffect(() => {
-    if (!isCapturing) return;
+    if (!isCapturing || isPaused) return;
     const timer = setInterval(() => {
       const start = sessionStartMsRef.current ?? Date.now();
-      const sec = Math.max(0, Math.floor((Date.now() - start) / 1000));
+      const sec = Math.max(
+        0,
+        Math.floor((Date.now() - start - pausedAccumulatedMsRef.current) / 1000)
+      );
       telemetryStore.setElapsedSeconds(sec);
 
       // Finalize open streaming turn after 1.6s of inactivity
@@ -748,12 +792,12 @@ export function useMeetingSession() {
       }
     }, 500);
     return () => clearInterval(timer);
-  }, [isCapturing, triggerIntervalSummary]);
+  }, [isCapturing, isPaused, triggerIntervalSummary]);
 
   // Network/wake recovery
   useEffect(() => {
     const handleWakeOrOnline = () => {
-      if (!isCapturingRef.current) return;
+      if (!isCapturingRef.current || isPausedRef.current) return;
       translateClientRef.current?.reconnectNowIfNeeded();
       if (settingsRef.current.enableLiveTranslation && settingsRef.current.enableContextRefiner) {
         refinerClientRef.current?.reconnectNowIfNeeded();
@@ -786,6 +830,9 @@ export function useMeetingSession() {
 
     setErrorBanner(null);
     sessionStartMsRef.current = Date.now();
+    pausedAccumulatedMsRef.current = 0;
+    pauseStartedAtMsRef.current = null;
+    lastSummaryWallMsRef.current = sessionStartMsRef.current;
     currentSessionFilePathRef.current = cur.enableAutoSave && cur.autoSaveDirectoryPath
       ? PlatformBridge.joinPath(
           cur.autoSaveDirectoryPath,
@@ -796,6 +843,8 @@ export function useMeetingSession() {
     activeSummaryNoteIDRef.current = null;
     lastSummarizedNoteCountRef.current = 0;
     telemetryStore.setElapsedSeconds(0);
+    isPausedRef.current = false;
+    setIsPaused(false);
 
     try {
       translateClientRef.current?.connect({
@@ -813,6 +862,7 @@ export function useMeetingSession() {
         targetLanguageCode: cur.targetLanguageCode,
         translationDomainID: effectiveSummaryDomainID(cur),
         glossary: cur.glossaryContext,
+        filterOffTopicChatter: cur.filterOffTopicChatter,
       });
 
       if (cur.enableLiveTranslation && cur.enableContextRefiner) {
@@ -841,14 +891,24 @@ export function useMeetingSession() {
   }, [selectedSourceID, t]);
 
   const stopCapture = useCallback(async () => {
+    if (pauseStartedAtMsRef.current !== null) {
+      pausedAccumulatedMsRef.current += Math.max(0, Date.now() - pauseStartedAtMsRef.current);
+      pauseStartedAtMsRef.current = null;
+    }
     const endSec = sessionStartMsRef.current
-      ? Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000))
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - sessionStartMsRef.current - pausedAccumulatedMsRef.current) / 1000)
+        )
       : telemetryStore.getElapsedSeconds();
 
-    if (endSec > lastSummaryTickSecRef.current && !activeSummaryNoteIDRef.current) {
+    if (!isPausedRef.current && endSec > lastSummaryTickSecRef.current && !activeSummaryNoteIDRef.current) {
       triggerIntervalSummary(endSec);
     }
 
+    isPausedRef.current = false;
+    setIsPaused(false);
+    isCapturingRef.current = false;
     setIsCapturing(false);
     telemetryStore.setAudioLevel(0);
     await PlatformBridge.stopAudioCapture();
@@ -861,8 +921,134 @@ export function useMeetingSession() {
     void refreshSavedSessions();
   }, [persistAutoSaveNow, refreshSavedSessions, triggerIntervalSummary]);
 
+  const pauseCapture = useCallback(async () => {
+    if (!isCapturingRef.current || isPausedRef.current) return;
+    translateClientRef.current?.onTurnComplete?.();
+    pauseStartedAtMsRef.current = Date.now();
+    isPausedRef.current = true;
+    setIsPaused(true);
+    telemetryStore.setAudioLevel(0);
+    await PlatformBridge.stopAudioCapture();
+    translateClientRef.current?.disconnect();
+    refinerClientRef.current?.disconnect();
+    if (!activeSummaryNoteIDRef.current) {
+      summaryClientRef.current?.disconnect();
+    }
+    await persistAutoSaveNow();
+  }, [persistAutoSaveNow]);
+
+  const resumeCapture = useCallback(async () => {
+    if (!isCapturingRef.current || !isPausedRef.current) return;
+    const cur = settingsRef.current;
+    const key = cur.apiKey.trim();
+    if (!key) {
+      setIsSettingsOpen(true);
+      setErrorBanner(
+        t(
+          'Vui lòng nhập Gemini API Key trong Cài đặt trước khi tiếp tục.',
+          'Please enter your Gemini API Key in Settings before resuming.'
+        )
+      );
+      return;
+    }
+
+    if (pauseStartedAtMsRef.current !== null) {
+      pausedAccumulatedMsRef.current += Math.max(0, Date.now() - pauseStartedAtMsRef.current);
+      pauseStartedAtMsRef.current = null;
+    }
+    isPausedRef.current = false;
+    setIsPaused(false);
+    setErrorBanner(null);
+    lastChunkMsRef.current = Date.now();
+
+    try {
+      translateClientRef.current?.connect({
+        apiKey: key,
+        model: cur.translateModel,
+        targetLanguageCode: cur.targetLanguageCode,
+        translationDomainID: cur.translationDomainID,
+        glossary: cur.glossaryContext,
+        enableTranslationOutput: cur.enableLiveTranslation,
+      });
+
+      summaryClientRef.current?.connect({
+        apiKey: key,
+        model: cur.summaryModel,
+        targetLanguageCode: cur.targetLanguageCode,
+        translationDomainID: effectiveSummaryDomainID(cur),
+        glossary: cur.glossaryContext,
+        filterOffTopicChatter: cur.filterOffTopicChatter,
+      });
+
+      if (cur.enableLiveTranslation && cur.enableContextRefiner) {
+        refinerClientRef.current?.connect({
+          apiKey: key,
+          model: cur.summaryModel,
+          targetLanguageCode: cur.targetLanguageCode,
+          translationDomainID: cur.translationDomainID,
+          glossary: cur.glossaryContext,
+        });
+      }
+
+      await PlatformBridge.startAudioCapture({
+        sourceId: selectedSourceID,
+        captureMicrophone: cur.captureMicrophone,
+        enableSilenceGate: cur.enableSilenceGate,
+      });
+    } catch (err) {
+      pauseStartedAtMsRef.current = Date.now();
+      isPausedRef.current = true;
+      setIsPaused(true);
+      translateClientRef.current?.disconnect();
+      refinerClientRef.current?.disconnect();
+      if (!activeSummaryNoteIDRef.current) {
+        summaryClientRef.current?.disconnect();
+      }
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, [selectedSourceID, t]);
+
+  const togglePauseCapture = useCallback(async () => {
+    if (!isCapturingRef.current) return;
+    if (isPausedRef.current) {
+      await resumeCapture();
+    } else {
+      await pauseCapture();
+    }
+  }, [pauseCapture, resumeCapture]);
+
+  const deleteSummaryNote = useCallback(
+    (noteID: string) => {
+      if (activeSummaryNoteIDRef.current === noteID) {
+        activeSummaryNoteIDRef.current = null;
+      }
+      setSummaryNotes((prev) => {
+        const idx = prev.findIndex((n) => n.id === noteID);
+        if (idx === -1) return prev;
+        const wasFinal = prev[idx].isFinal;
+        const finalizedBefore = prev.slice(0, idx).filter((n) => n.isFinal).length;
+        const next = prev.filter((n) => n.id !== noteID);
+        if (wasFinal && finalizedBefore < lastSummarizedNoteCountRef.current) {
+          lastSummarizedNoteCountRef.current = Math.max(0, lastSummarizedNoteCountRef.current - 1);
+        }
+        lastSummarizedNoteCountRef.current = Math.min(
+          lastSummarizedNoteCountRef.current,
+          next.filter((n) => n.isFinal).length
+        );
+        notesRef.current = next;
+        return next;
+      });
+      scheduleAutoSave();
+    },
+    [scheduleAutoSave]
+  );
+
   const clearSession = useCallback(() => {
     summaryClientRef.current?.disconnect();
+    isPausedRef.current = false;
+    setIsPaused(false);
+    pausedAccumulatedMsRef.current = 0;
+    pauseStartedAtMsRef.current = null;
     setEnTranscripts([]);
     setViTranscripts([]);
     setSummaryNotes([]);
@@ -870,16 +1056,17 @@ export function useMeetingSession() {
     setQuestionMessages([]);
     telemetryStore.setElapsedSeconds(0);
     lastSummaryTickSecRef.current = 0;
+    lastSummaryWallMsRef.current = isCapturingRef.current ? Date.now() : null;
     activeSummaryNoteIDRef.current = null;
     lastSummarizedNoteCountRef.current = 0;
-    sessionStartMsRef.current = null;
+    sessionStartMsRef.current = isCapturingRef.current ? Date.now() : null;
     currentSessionFilePathRef.current = null;
   }, []);
 
   const toggleMicrophone = useCallback(async () => {
     const next = !settingsRef.current.captureMicrophone;
     updateSettings({ captureMicrophone: next });
-    if (isCapturingRef.current) {
+    if (isCapturingRef.current && !isPausedRef.current) {
       try {
         await PlatformBridge.startAudioCapture({
           sourceId: selectedSourceID,
@@ -897,7 +1084,7 @@ export function useMeetingSession() {
   const applyLiveTranslationToggle = useCallback(
     (enabled: boolean) => {
       updateSettings({ enableLiveTranslation: enabled });
-      if (isCapturingRef.current && settingsRef.current.apiKey.trim()) {
+      if (isCapturingRef.current && !isPausedRef.current && settingsRef.current.apiKey.trim()) {
         const cur = { ...settingsRef.current, enableLiveTranslation: enabled };
         translateClientRef.current?.connect({
           apiKey: cur.apiKey.trim(),
@@ -927,7 +1114,7 @@ export function useMeetingSession() {
   const changeDomain = useCallback(
     (domainID: string) => {
       updateSettings({ translationDomainID: domainID });
-      if (isCapturingRef.current && settingsRef.current.apiKey.trim()) {
+      if (isCapturingRef.current && !isPausedRef.current && settingsRef.current.apiKey.trim()) {
         const cur = { ...settingsRef.current, translationDomainID: domainID };
         translateClientRef.current?.connect({
           apiKey: cur.apiKey.trim(),
@@ -957,7 +1144,7 @@ export function useMeetingSession() {
   const changeTargetLanguage = useCallback(
     (code: string) => {
       updateSettings({ targetLanguageCode: code });
-      if (isCapturingRef.current && settingsRef.current.apiKey.trim()) {
+      if (isCapturingRef.current && !isPausedRef.current && settingsRef.current.apiKey.trim()) {
         const cur = { ...settingsRef.current, targetLanguageCode: code };
         translateClientRef.current?.connect({
           apiKey: cur.apiKey.trim(),
@@ -1194,6 +1381,7 @@ export function useMeetingSession() {
         questionHistoryText,
         metadata,
         glossary: cur.glossaryContext,
+        filterOffTopicChatter: cur.filterOffTopicChatter,
         onStatusUpdate: setMinutesStatusMessage,
       });
 
@@ -1299,6 +1487,7 @@ export function useMeetingSession() {
     setSelectedSourceID,
     refreshAudioSources,
     isCapturing,
+    isPaused,
     errorBanner,
     setErrorBanner,
     statusNotice,
@@ -1344,6 +1533,10 @@ export function useMeetingSession() {
     exportSessionMarkdown,
     startCapture,
     stopCapture,
+    pauseCapture,
+    resumeCapture,
+    togglePauseCapture,
+    deleteSummaryNote,
     clearSession,
     applyLiveTranslationToggle,
     changeDomain,

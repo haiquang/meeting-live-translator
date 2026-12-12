@@ -116,6 +116,12 @@ struct SettingsView: View {
                     Toggle(t("Chuẩn hóa bản dịch theo ngữ cảnh (Dịch 2 nhịp - Free Tier)", "Context-Aware Translation Refiner (2-pass - Free Tier)"), isOn: $settings.enableContextRefiner)
                         .disabled(!settings.enableLiveTranslation)
                         .help(t("Hiện bản dịch nháp tức thời (<2s), rồi tự động dịch chuẩn lại theo ngữ cảnh cuộc họp ngay khi hết câu.", "Shows instant draft translation (<2s), then refines with meeting context once a sentence finishes."))
+
+                    Toggle(t("Lọc chuyện cá nhân & ngoài lề khi tóm tắt và lập biên bản", "Filter personal small talk & off-topic chatter in summaries & minutes"), isOn: $settings.filterOffTopicChatter)
+                        .help(t(
+                            "Tắt mặc định để mọi cuộc trò chuyện bình thường đều được tóm tắt. Bật trong họp công việc để tự bỏ qua tán gẫu ngoài lề, chào hỏi và kiểm tra mic/màn hình.",
+                            "Off by default so normal conversations are always summarized. Turn on during work meetings to skip off-topic small talk, greetings, and mic/screen checks."
+                        ))
                 }
 
                 Section(t("Hiển thị & Trong suốt (Full & Mini PiP)", "Appearance & Transparency (Full & Mini PiP)")) {

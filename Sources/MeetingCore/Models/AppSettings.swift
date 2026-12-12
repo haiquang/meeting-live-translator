@@ -24,6 +24,7 @@ public final class AppSettings: ObservableObject {
         static let enableAutoSave = "mlt.enableAutoSave"
         static let autoSaveDirectoryPath = "mlt.autoSaveDirectoryPath"
         static let enableSmoothStreaming = "mlt.enableSmoothStreaming"
+        static let filterOffTopicChatter = "mlt.filterOffTopicChatter"
     }
 
     private let defaults: UserDefaults
@@ -112,6 +113,10 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(enableSmoothStreaming, forKey: Keys.enableSmoothStreaming) }
     }
 
+    @Published public var filterOffTopicChatter: Bool {
+        didSet { defaults.set(filterOffTopicChatter, forKey: Keys.filterOffTopicChatter) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -196,6 +201,8 @@ public final class AppSettings: ObservableObject {
         } else {
             self.enableSmoothStreaming = defaults.bool(forKey: Keys.enableSmoothStreaming)
         }
+
+        self.filterOffTopicChatter = defaults.bool(forKey: Keys.filterOffTopicChatter)
     }
 
     public var trimmedAPIKey: String {

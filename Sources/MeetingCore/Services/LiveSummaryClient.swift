@@ -9,7 +9,7 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
     public var onStageSummaryError: ((String) -> Void)?
 
     private enum PendingRequest {
-        case interval(timeRangeLabel: String, previousContextLines: [String], windowLines: [String])
+        case interval(timeRangeLabel: String, previousContextLines: [String], windowLines: [String], recentWorkBullets: [String])
         case stage(stageIndex: Int, timeRangeLabel: String, intervalNotesText: [String])
     }
 
@@ -30,6 +30,7 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
     private var targetLanguageCode: String = "vi"
     private var translationDomainID: String = TranslationDomain.defaultID
     private var glossary: String = ""
+    private var filterOffTopicChatter: Bool = false
 
     private var pendingRequest: PendingRequest?
     private var activeRequestKindIsStage = false
@@ -83,7 +84,8 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
         model: String,
         targetLanguageCode: String = "vi",
         translationDomainID: String = TranslationDomain.defaultID,
-        glossary: String
+        glossary: String,
+        filterOffTopicChatter: Bool = false
     ) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -92,6 +94,7 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             self.targetLanguageCode = targetLanguageCode
             self.translationDomainID = translationDomainID
             self.glossary = glossary
+            self.filterOffTopicChatter = filterOffTopicChatter
             self.isActiveSession = true
             self.retryAttempt = 0
             self.rebuildSessionLocked()
@@ -125,7 +128,9 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
         timeRangeLabel: String,
         previousContextLines: [String],
         windowLines: [String],
-        glossary: String
+        glossary: String,
+        recentWorkBullets: [String] = [],
+        filterOffTopicChatter: Bool? = nil
     ) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -134,12 +139,16 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             self.targetLanguageCode = targetLanguageCode
             self.translationDomainID = translationDomainID
             self.glossary = glossary
+            if let filterOffTopicChatter {
+                self.filterOffTopicChatter = filterOffTopicChatter
+            }
             self.isActiveSession = true
             self.retryAttempt = 0
             self.pendingRequest = .interval(
                 timeRangeLabel: timeRangeLabel,
                 previousContextLines: previousContextLines,
-                windowLines: windowLines
+                windowLines: windowLines,
+                recentWorkBullets: recentWorkBullets
             )
             self.currentBuffer = ""
 
@@ -159,7 +168,8 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
         stageIndex: Int,
         timeRangeLabel: String,
         intervalNotesText: [String],
-        glossary: String
+        glossary: String,
+        filterOffTopicChatter: Bool? = nil
     ) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -168,6 +178,9 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
             self.targetLanguageCode = targetLanguageCode
             self.translationDomainID = translationDomainID
             self.glossary = glossary
+            if let filterOffTopicChatter {
+                self.filterOffTopicChatter = filterOffTopicChatter
+            }
             self.isActiveSession = true
             self.retryAttempt = 0
             self.pendingRequest = .stage(
@@ -224,7 +237,8 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
                 targetLanguageCode: targetLanguageCode,
                 translationDomainID: translationDomainID,
                 glossary: glossary,
-                useAudioModality: useAudioFallback
+                useAudioModality: useAudioFallback,
+                filterOffTopicChatter: filterOffTopicChatter
             )
             task.send(.string(setupJSON)) { [weak self] error in
                 guard let self else { return }
@@ -254,7 +268,7 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
 
         let prompt: String
         switch request {
-        case let .interval(timeRangeLabel, previousContextLines, windowLines):
+        case let .interval(timeRangeLabel, previousContextLines, windowLines, recentWorkBullets):
             activeRequestKindIsStage = false
             prompt = GeminiProtocol.buildIntervalNotesPrompt(
                 previousContextLines: previousContextLines,
@@ -263,7 +277,9 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
                 glossary: glossary,
                 targetLanguageCode: targetLanguageCode,
                 translationDomainID: translationDomainID,
-                plainSpokenStyle: useAudioFallback
+                plainSpokenStyle: useAudioFallback,
+                recentWorkBullets: recentWorkBullets,
+                filterOffTopicChatter: filterOffTopicChatter
             )
         case let .stage(stageIndex, timeRangeLabel, intervalNotesText):
             activeRequestKindIsStage = true
@@ -274,7 +290,8 @@ public final class LiveSummaryClient: NSObject, URLSessionWebSocketDelegate, @un
                 glossary: glossary,
                 targetLanguageCode: targetLanguageCode,
                 translationDomainID: translationDomainID,
-                plainSpokenStyle: useAudioFallback
+                plainSpokenStyle: useAudioFallback,
+                filterOffTopicChatter: filterOffTopicChatter
             )
         }
 

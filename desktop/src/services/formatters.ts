@@ -87,9 +87,63 @@ export const SummaryBulletParser = {
     'key points:',
   ]),
 
+  skipTokens: new Set([
+    'skip',
+    'bỏ qua',
+    'bo qua',
+    'none',
+    'no_relevant_content',
+    'no relevant content',
+    'không có nội dung công việc',
+    'khong co noi dung cong viec',
+  ]),
+
+  streamingBracketSkipPrefixes: [
+    '[SKIP]',
+    '[BỎ QUA]',
+    '[BO QUA]',
+    '[NO_RELEVANT_CONTENT]',
+  ],
+
+  normalizeSkipCandidate(raw: string): string {
+    let text = raw.trim();
+    const stripped = stripBulletPrefix(text);
+    if (stripped !== null) {
+      text = stripped;
+    }
+    text = text.replace(/^[\[\]()'".,!?;:\s]+|[\[\]()'".,!?;:\s]+$/g, '');
+    return text.replace(/\s+/g, ' ').trim().toLowerCase();
+  },
+
+  isSkippedInterval(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (this.skipTokens.has(this.normalizeSkipCandidate(trimmed))) return true;
+
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => Boolean(l) && !this.leadingHeaders.has(l.toLowerCase()));
+
+    if (lines.length === 0) return false;
+    return lines.every((line) => this.skipTokens.has(this.normalizeSkipCandidate(line)));
+  },
+
+  isStreamingSkipPrefix(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (this.isSkippedInterval(trimmed)) return true;
+
+    const upper = trimmed.toUpperCase();
+    if (upper.startsWith('[')) {
+      return this.streamingBracketSkipPrefixes.some((token) => token.startsWith(upper));
+    }
+    return false;
+  },
+
   parseBullets(raw: string): string[] {
     const trimmed = raw.trim();
-    if (!trimmed) return [];
+    if (!trimmed || this.isSkippedInterval(trimmed)) return [];
 
     const lines = trimmed
       .split(/\r?\n/)
@@ -100,10 +154,17 @@ export const SummaryBulletParser = {
     const nonBullets: string[] = [];
 
     for (const line of lines) {
-      if (this.leadingHeaders.has(line.toLowerCase())) continue;
+      if (
+        this.leadingHeaders.has(line.toLowerCase()) ||
+        this.skipTokens.has(this.normalizeSkipCandidate(line))
+      ) {
+        continue;
+      }
       const stripped = stripBulletPrefix(line);
       if (stripped !== null) {
-        if (stripped) explicit.push(stripped);
+        if (stripped && !this.skipTokens.has(this.normalizeSkipCandidate(stripped))) {
+          explicit.push(stripped);
+        }
       } else {
         nonBullets.push(line);
       }
@@ -116,7 +177,8 @@ export const SummaryBulletParser = {
       .split(/(?<=[.!?。])\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    return sentences.length > 0 ? sentences : [joined];
+    const candidates = sentences.length > 0 ? sentences : [joined];
+    return candidates.filter((s) => !this.skipTokens.has(this.normalizeSkipCandidate(s)));
   },
 };
 

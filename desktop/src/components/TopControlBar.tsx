@@ -4,6 +4,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Pause,
   Pin,
   PinOff,
   Play,
@@ -19,6 +20,7 @@ import { AudioSourceOption, PlatformOS } from '../models/types';
 interface Props {
   platformOS: PlatformOS;
   isCapturing: boolean;
+  isPaused: boolean;
   audioSources: AudioSourceOption[];
   selectedSourceID: string;
   onSelectSource: (id: string) => void;
@@ -29,6 +31,7 @@ interface Props {
   onToggleAlwaysOnTop: () => void;
   onStart: () => void;
   onStop: () => void;
+  onTogglePause: () => void;
   onOpenMinutes: () => void;
   onOpenMiniMode: () => void;
   canClear: boolean;
@@ -37,20 +40,25 @@ interface Props {
   t: (vi: string, en: string) => string;
 }
 
-const SessionTelemetryMeter: React.FC<{ isCapturing: boolean }> = React.memo(({ isCapturing }) => {
+const SessionTelemetryMeter: React.FC<{ isCapturing: boolean; isPaused: boolean }> = React.memo(({ isCapturing, isPaused }) => {
   const audioLevel = useAudioLevel();
   const elapsedSeconds = useElapsedSeconds();
 
   return (
     <div className="vu-meter">
-      {isCapturing && <span className="rec-dot" />}
+      {isCapturing && <span className={`rec-dot ${isPaused ? 'rec-dot-paused' : ''}`} />}
       <div className="vu-bar-track" title="Input Audio Level">
         <div
           className="vu-bar-fill"
-          style={{ width: `${Math.min(100, Math.round(audioLevel * 100))}%` }}
+          style={{ width: `${isPaused ? 0 : Math.min(100, Math.round(audioLevel * 100))}%` }}
         />
       </div>
-      <span className="elapsed-mono">{formatElapsedSeconds(elapsedSeconds)}</span>
+      <span
+        className="elapsed-mono"
+        style={isCapturing && isPaused ? { color: '#f59e0b' } : undefined}
+      >
+        {formatElapsedSeconds(elapsedSeconds)}
+      </span>
     </div>
   );
 });
@@ -58,6 +66,7 @@ SessionTelemetryMeter.displayName = 'SessionTelemetryMeter';
 
 export const TopControlBar: React.FC<Props> = React.memo(({
   isCapturing,
+  isPaused,
   audioSources,
   selectedSourceID,
   onSelectSource,
@@ -68,6 +77,7 @@ export const TopControlBar: React.FC<Props> = React.memo(({
   onToggleAlwaysOnTop,
   onStart,
   onStop,
+  onTogglePause,
   onOpenMinutes,
   onOpenMiniMode,
   canClear,
@@ -88,17 +98,32 @@ export const TopControlBar: React.FC<Props> = React.memo(({
             <span>{t('Bắt đầu', 'Start')}</span>
           </button>
         ) : (
-          <button
-            type="button"
-            className="ctrl-btn ctrl-btn-danger"
-            onClick={onStop}
-          >
-            <Square size={12} />
-            <span>{t('Dừng', 'Stop')}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="ctrl-btn ctrl-btn-danger"
+              onClick={onStop}
+            >
+              <Square size={12} />
+              <span>{t('Dừng', 'Stop')}</span>
+            </button>
+            <button
+              type="button"
+              className={`ctrl-btn ${isPaused ? 'ctrl-btn-emerald' : 'ctrl-btn-warning'}`}
+              onClick={onTogglePause}
+              title={
+                isPaused
+                  ? t('Tiếp tục thu âm & tóm tắt trong phiên hiện tại', 'Resume audio capture & summary in the current session')
+                  : t('Tạm dừng thu âm & tóm tắt (dùng khi giải lao hoặc nói chuyện riêng)', 'Pause audio capture & summary (for breaks or off-the-record talk)')
+              }
+            >
+              {isPaused ? <Play size={12} /> : <Pause size={12} />}
+              <span>{isPaused ? t('Tiếp tục', 'Resume') : t('Tạm dừng', 'Pause')}</span>
+            </button>
+          </>
         )}
 
-        <SessionTelemetryMeter isCapturing={isCapturing} />
+        <SessionTelemetryMeter isCapturing={isCapturing} isPaused={isPaused} />
 
         <select
           className="ctrl-select"

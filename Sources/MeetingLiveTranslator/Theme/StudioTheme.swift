@@ -140,6 +140,7 @@ struct AcousticLevelBars: View {
 struct SessionTelemetryView: View {
     @ObservedObject var telemetry: MeetingTelemetryStore
     let isRunning: Bool
+    var isPaused: Bool = false
     var compact: Bool = false
     var legibilityShadow: Color = .clear
 
@@ -148,12 +149,16 @@ struct SessionTelemetryView: View {
             Text(SummaryNote.formatSeconds(telemetry.elapsedSeconds))
                 .font(.system(size: compact ? 11 : 12, weight: .medium, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(isRunning ? StudioTheme.inkPrimary : StudioTheme.inkMuted)
+                .foregroundStyle(
+                    isRunning
+                        ? (isPaused ? StudioTheme.accentAmber : StudioTheme.inkPrimary)
+                        : StudioTheme.inkMuted
+                )
                 .shadow(color: legibilityShadow, radius: compact ? 1.5 : 0, y: compact ? 1 : 0)
                 .frame(minWidth: compact ? 36 : 42, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
 
-            AcousticLevelBars(level: telemetry.audioLevel, isRunning: isRunning)
+            AcousticLevelBars(level: telemetry.audioLevel, isRunning: isRunning && !isPaused)
         }
     }
 }
