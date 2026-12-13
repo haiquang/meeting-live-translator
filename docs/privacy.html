@@ -77,8 +77,7 @@
 
     <h2>3. Token Storage &amp; Security</h2>
     <ul>
-      <li><strong>macOS:</strong> OAuth access and refresh tokens are stored locally in the Apple macOS Keychain.</li>
-      <li><strong>Windows &amp; Ubuntu:</strong> OAuth tokens are stored locally inside your user configuration directory (<code>MeetingLiveTranslator/gdrive-tokens.json</code>, file mode <code>0600</code> on Unix).</li>
+      <li><strong>macOS, Windows &amp; Ubuntu:</strong> OAuth access and refresh tokens are stored locally inside your user configuration/application support directory (<code>MeetingLiveTranslator/gdrive-tokens.json</code>, file mode <code>0600</code> on Unix/macOS).</li>
       <li>All Google Drive API uploads happen directly between your computer and Google's official APIs (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>).</li>
     </ul>
 
