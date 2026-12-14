@@ -66,10 +66,18 @@ export class LiveTranslateClient {
   private isSetupComplete = false;
   private isConnecting = false;
   private shouldReconnect = false;
+  private useContextWindowCompression = true;
   private retryAttempt = 0;
   private readonly maxRetries = 6;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private audioBuffer = new ReconnectAudioBuffer(30);
+
+  private readonly softRotationMs: number;
+  private readonly hardRotationMs: number;
+  private readonly maxBufferedBytes: number;
+  private readonly maxConsecutiveDroppedChunks = 25;
+  private sessionOpenedAtMs: number | null = null;
+  private consecutiveDroppedChunks = 0;
 
   private apiKey = '';
   private model = 'models/gemini-4-live-translate';
@@ -77,6 +85,16 @@ export class LiveTranslateClient {
   private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
   private glossary = '';
   private enableTranslationOutput = true;
+
+  constructor(options?: {
+    softRotationMs?: number;
+    hardRotationMs?: number;
+    maxBufferedBytes?: number;
+  }) {
+    this.softRotationMs = Math.max(30_000, options?.softRotationMs ?? 480_000);
+    this.hardRotationMs = Math.max(this.softRotationMs + 15_000, options?.hardRotationMs ?? 570_000);
+    this.maxBufferedBytes = Math.max(1024, options?.maxBufferedBytes ?? 64 * 1024);
+  }
 
   get isTranslationOutputEnabled(): boolean {
     return this.enableTranslationOutput;
@@ -97,7 +115,10 @@ export class LiveTranslateClient {
     this.glossary = params.glossary;
     this.enableTranslationOutput = params.enableTranslationOutput ?? true;
     this.shouldReconnect = true;
+    this.useContextWindowCompression = true;
     this.retryAttempt = 0;
+    this.sessionOpenedAtMs = null;
+    this.consecutiveDroppedChunks = 0;
     this.audioBuffer.clear();
     this.openSocket();
   }
@@ -105,6 +126,8 @@ export class LiveTranslateClient {
   disconnect(): void {
     this.shouldReconnect = false;
     this.clearReconnectTimer();
+    this.sessionOpenedAtMs = null;
+    this.consecutiveDroppedChunks = 0;
     this.audioBuffer.clear();
     this.closeSocket();
     this.onStateChange?.({ kind: 'disconnected' });
@@ -132,11 +155,42 @@ export class LiveTranslateClient {
       this.audioBuffer.append(pcm16Base64);
       return;
     }
+    if (this.shouldRotateSession(false)) {
+      this.audioBuffer.append(pcm16Base64);
+      this.rotateSession();
+      return;
+    }
+    if ((this.ws.bufferedAmount ?? 0) > this.maxBufferedBytes) {
+      this.consecutiveDroppedChunks += 1;
+      if (this.consecutiveDroppedChunks >= this.maxConsecutiveDroppedChunks) {
+        this.audioBuffer.append(pcm16Base64);
+        this.rotateSession();
+      }
+      return;
+    }
+    this.consecutiveDroppedChunks = 0;
     try {
       this.ws.send(buildRealtimeAudioJSON(pcm16Base64));
     } catch {
       this.audioBuffer.append(pcm16Base64);
     }
+  }
+
+  private shouldRotateSession(atTurnComplete: boolean): boolean {
+    if (!this.isSetupComplete || this.sessionOpenedAtMs === null) return false;
+    const ageMs = Date.now() - this.sessionOpenedAtMs;
+    return ageMs >= (atTurnComplete ? this.softRotationMs : this.hardRotationMs);
+  }
+
+  private rotateSession(): void {
+    if (!this.shouldReconnect || !this.apiKey) return;
+    this.clearReconnectTimer();
+    this.retryAttempt = 0;
+    this.consecutiveDroppedChunks = 0;
+    this.sessionOpenedAtMs = null;
+    this.closeSocket();
+    this.onStateChange?.({ kind: 'reconnecting' });
+    this.openSocket();
   }
 
   private clearReconnectTimer(): void {
@@ -149,6 +203,8 @@ export class LiveTranslateClient {
   private closeSocket(): void {
     this.isSetupComplete = false;
     this.isConnecting = false;
+    this.sessionOpenedAtMs = null;
+    this.consecutiveDroppedChunks = 0;
     if (this.ws) {
       try {
         this.ws.onopen = null;
@@ -182,6 +238,7 @@ export class LiveTranslateClient {
           translationDomainID: this.translationDomainID,
           glossary: this.glossary,
           enableTranslationOutput: this.enableTranslationOutput,
+          enableContextWindowCompression: this.useContextWindowCompression,
         });
         socket.send(setup);
       } catch (err) {
@@ -197,7 +254,9 @@ export class LiveTranslateClient {
       switch (parsed.kind) {
         case 'setupComplete':
           this.isSetupComplete = true;
+          this.sessionOpenedAtMs = Date.now();
           this.retryAttempt = 0;
+          this.consecutiveDroppedChunks = 0;
           this.onStateChange?.({ kind: 'connected' });
           for (const buffered of this.audioBuffer.drainAll()) {
             try {
@@ -210,7 +269,12 @@ export class LiveTranslateClient {
         case 'serverContent':
           if (parsed.inputText) this.onInputTranscript?.(parsed.inputText);
           if (parsed.outputText) this.onOutputTranslation?.(parsed.outputText);
-          if (parsed.turnComplete) this.onTurnComplete?.();
+          if (parsed.turnComplete) {
+            this.onTurnComplete?.();
+            if (this.shouldRotateSession(true)) {
+              this.rotateSession();
+            }
+          }
           break;
         case 'goAway':
           this.isSetupComplete = false;
@@ -218,6 +282,17 @@ export class LiveTranslateClient {
           this.scheduleReconnect(200);
           break;
         case 'error':
+          if (
+            !this.isSetupComplete &&
+            this.useContextWindowCompression &&
+            /invalid|unknown|contextwindowcompression/i.test(parsed.message)
+          ) {
+            this.useContextWindowCompression = false;
+            this.closeSocket();
+            this.onStateChange?.({ kind: 'reconnecting' });
+            this.scheduleReconnect(150);
+            return;
+          }
           this.handleFailure(parsed.message);
           break;
       }
@@ -225,17 +300,32 @@ export class LiveTranslateClient {
 
     socket.onerror = () => {
       if (this.ws !== socket) return;
+      // Wait for onclose if socket is closing with code 1007 before failing
+      if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) return;
       this.handleFailure('Translate WebSocket connection error');
     };
 
     socket.onclose = (ev) => {
       if (this.ws !== socket) return;
+      const wasSetupComplete = this.isSetupComplete;
       this.isSetupComplete = false;
       this.isConnecting = false;
+      this.sessionOpenedAtMs = null;
       this.ws = null;
-      if (this.shouldReconnect) {
-        this.handleFailure(ev.reason || `WebSocket closed (${ev.code})`);
+      if (!this.shouldReconnect) return;
+
+      if (
+        !wasSetupComplete &&
+        this.useContextWindowCompression &&
+        (ev.code === 1007 || /invalid|unknown|contextwindowcompression/i.test(ev.reason || ''))
+      ) {
+        this.useContextWindowCompression = false;
+        this.onStateChange?.({ kind: 'reconnecting' });
+        this.scheduleReconnect(150);
+        return;
       }
+
+      this.handleFailure(ev.reason || `WebSocket closed (${ev.code})`);
     };
   }
 

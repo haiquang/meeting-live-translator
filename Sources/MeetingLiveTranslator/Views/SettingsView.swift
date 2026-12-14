@@ -748,16 +748,25 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
 
-                Toggle(
-                    t("Hiển thị chữ mượt từng từ (Adaptive Smooth Reveal)", "Smooth word-by-word text reveal (Adaptive)"),
-                    isOn: $settings.enableSmoothStreaming
-                )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help(t(
-                    "Nhả từng từ tự nhiên thay vì bật cả đoạn từ Gemini Live, tự tăng tốc khi hàng đợi dài.",
-                    "Smooths out batch text from Gemini Live by revealing words progressively with adaptive catch-up."
-                ))
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        t("Hiển thị chữ mượt từng từ (Adaptive Smooth Reveal)", "Smooth word-by-word text reveal (Adaptive)"),
+                        isOn: $settings.enableSmoothStreaming
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help(t(
+                        "Nhả từng từ tự nhiên thay vì bật cả đoạn từ Gemini Live, tự tăng tốc khi hàng đợi dài.",
+                        "Smooths out batch text from Gemini Live by revealing words progressively with adaptive catch-up."
+                    ))
+
+                    Text(t(
+                        "Bật: hiển thị chữ mượt từng cụm từ · Tắt: hiển thị theo từng batch như cũ",
+                        "On: smooth adaptive text reveal · Off: classic batch display"
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.inkSecondary)
+                }
             }
 
             hairlineDivider

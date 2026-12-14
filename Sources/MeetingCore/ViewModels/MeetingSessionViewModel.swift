@@ -1953,22 +1953,45 @@ public final class MeetingSessionViewModel: ObservableObject {
         guard settings.enableAutoSave, force || hasUnsavedChanges, hasSessionContent || shouldPersistEmptyFile else {
             return
         }
-        let markdown = exportMarkdown()
+        let enSnapshot = enEntries
+        let viSnapshot = viEntries
+        let notesSnapshot = summaryNotes
+        let stagesSnapshot = stageSummaries
+        let questionsSnapshot = questionMessages
         let startedAt = sessionStartedAt ?? Date()
+        let targetLang = settings.targetLanguageCode
+        let domainID = settings.translationDomainID
         let directory = settings.autoSaveDirectoryPath
+        let needsSessionListRefresh = (currentAutoSaveFileURL == nil) || !isRunning || force
         hasUnsavedChanges = false
         lastPeriodicAutoSaveElapsed = elapsedSeconds
 
-        autoSaveStore.saveAsync(
-            markdown: markdown,
-            sessionStartedAt: startedAt,
-            directoryPath: directory
-        ) { [weak self] result in
-            if case let .success(fileURL) = result {
-                Task { @MainActor [weak self] in
-                    self?.lastAutoSavedAt = Date()
-                    self?.currentAutoSaveFileURL = fileURL
-                    self?.refreshSavedSessions()
+        Task.detached(priority: .utility) { [weak self, autoSaveStore] in
+            let markdown = MeetingExportFormatter.markdown(
+                en: enSnapshot,
+                vi: viSnapshot,
+                summaryNotes: notesSnapshot,
+                startedAt: startedAt,
+                targetLanguageCode: targetLang,
+                translationDomainID: domainID,
+                stageSummaries: stagesSnapshot,
+                questionMessages: questionsSnapshot
+            )
+            autoSaveStore.saveAsync(
+                markdown: markdown,
+                sessionStartedAt: startedAt,
+                directoryPath: directory
+            ) { [weak self] result in
+                if case let .success(fileURL) = result {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let isNewFile = self.currentAutoSaveFileURL != fileURL
+                        self.lastAutoSavedAt = Date()
+                        self.currentAutoSaveFileURL = fileURL
+                        if needsSessionListRefresh || isNewFile {
+                            self.refreshSavedSessions()
+                        }
+                    }
                 }
             }
         }

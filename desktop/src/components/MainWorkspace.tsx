@@ -51,6 +51,7 @@ interface Props {
   onChangeDomain: (domainID: string) => void;
   onToggleLiveTranslation: (enabled: boolean) => void;
   onToggleFilterOffTopic: (enabled: boolean) => void;
+  onToggleSmoothStreaming: (enabled: boolean) => void;
   onSendQuestion: (idea: string) => void;
   onDeleteSummaryNote: (noteID: string) => void;
   onExportSessionMarkdown: () => void;
@@ -191,6 +192,7 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   onChangeDomain,
   onToggleLiveTranslation,
   onToggleFilterOffTopic,
+  onToggleSmoothStreaming,
   onSendQuestion,
   onDeleteSummaryNote,
   onExportSessionMarkdown,
@@ -694,6 +696,23 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            className={`status-toggle-pill ${enableSmoothStreaming ? 'active' : ''}`}
+            aria-pressed={enableSmoothStreaming}
+            onClick={() => onToggleSmoothStreaming(!enableSmoothStreaming)}
+            title={t(
+              'Bật: hiển thị chữ mượt từng cụm từ · Tắt: hiển thị theo từng batch như cũ',
+              'On: smooth adaptive text reveal · Off: classic batch display'
+            )}
+          >
+            <span className="status-toggle-dot" />
+            <span>
+              {enableSmoothStreaming
+                ? t('Hiển thị: Mượt', 'Display: Smooth')
+                : t('Hiển thị: Batch', 'Display: Batch')}
+            </span>
+          </button>
           <span style={{ color: 'var(--text-muted)' }}>
             {domainLocalizedDisplayName(domain, uiLanguage)}
           </span>

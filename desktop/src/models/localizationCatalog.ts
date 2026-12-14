@@ -2832,6 +2832,30 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "es": "Suaviza los bloques de texto de Gemini Live mostrando las palabras de forma progresiva y adaptativa.",
     "de": "Glättet Textblöcke von Gemini Live durch fortschreitende Wort-für-Wort-Anzeige mit adaptivem Aufholen."
   },
+  "Display: Smooth": {
+    "zh": "显示：平滑",
+    "ja": "表示: スムーズ",
+    "ko": "표시: 부드럽게",
+    "fr": "Affichage : Fluide",
+    "es": "Visualización: Fluida",
+    "de": "Anzeige: Sanft"
+  },
+  "Display: Batch": {
+    "zh": "显示：批次",
+    "ja": "表示: バッチ",
+    "ko": "표시: 배치",
+    "fr": "Affichage : Par bloc",
+    "es": "Visualización: Por bloques",
+    "de": "Anzeige: Stapel"
+  },
+  "On: smooth adaptive text reveal · Off: classic batch display": {
+    "zh": "开启：逐词平滑流畅显示 · 关闭：恢复传统按批次整段显示",
+    "ja": "オン：適応型スムーズ表示 · オフ：従来のバッチ表示",
+    "ko": "켜기: 부드러운 적응형 표시 · 끄기: 기존 배치 표시",
+    "fr": "Activé : affichage fluide adaptatif · Désactivé : affichage par bloc classique",
+    "es": "Activado: aparición fluida adaptativa · Desactivado: visualización clásica por bloques",
+    "de": "Ein: sanfte adaptive Einblendung · Aus: klassische Stapelanzeige"
+  },
   "Latest": {
     "zh": "最新",
     "ja": "最新",

@@ -16,6 +16,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(setup["model"] as? String, "models/gemini-4-live-translate")
         XCTAssertNotNil(setup["inputAudioTranscription"])
         XCTAssertNotNil(setup["outputAudioTranscription"])
+        let compression = try XCTUnwrap(setup["contextWindowCompression"] as? [String: Any])
+        XCTAssertNotNil(compression["slidingWindow"])
 
         let genConfig = try XCTUnwrap(setup["generationConfig"] as? [String: Any])
         XCTAssertEqual(genConfig["responseModalities"] as? [String], ["AUDIO"])
@@ -28,13 +30,15 @@ final class CoreTests: XCTestCase {
             model: "gemini-4-live-translate",
             targetLanguageCode: "vi",
             glossary: "",
-            enableTranslationOutput: false
+            enableTranslationOutput: false,
+            enableContextWindowCompression: false
         )
         let transcriptOnlyData = try XCTUnwrap(transcriptOnlyJSON.data(using: .utf8))
         let transcriptOnlyRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: transcriptOnlyData) as? [String: Any])
         let transcriptOnlySetup = try XCTUnwrap(transcriptOnlyRoot["setup"] as? [String: Any])
         XCTAssertNotNil(transcriptOnlySetup["inputAudioTranscription"])
         XCTAssertNil(transcriptOnlySetup["outputAudioTranscription"])
+        XCTAssertNil(transcriptOnlySetup["contextWindowCompression"])
     }
 
     func testSummarySetupJSONStructure() throws {
@@ -1695,5 +1699,75 @@ final class CoreTests: XCTestCase {
 
         try store.delete()
         XCTAssertNil(store.load())
+    }
+
+    func testParseServerMessageFastPathSkipsLargeAudioOnlyFrames() {
+        let largeAudioBase64 = String(repeating: "A", count: 4096)
+        let audioOnlyJSON = """
+        {"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"\(largeAudioBase64)"}}]}}}
+        """
+        XCTAssertEqual(GeminiProtocol.parseServerMessage(Data(audioOnlyJSON.utf8)), .unknown)
+
+        let mixedJSON = """
+        {"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"\(largeAudioBase64)"}}]},"outputTranscription":{"text":"Xin chào"},"turnComplete":true}}
+        """
+        XCTAssertEqual(
+            GeminiProtocol.parseServerMessage(Data(mixedJSON.utf8)),
+            .serverContent(
+                inputText: nil,
+                outputText: "Xin chào",
+                modelText: nil,
+                turnComplete: true,
+                interrupted: false
+            )
+        )
+    }
+
+    func testDualChannelPCMMixerMixesAt1xRealtimeWithClampingAndSilenceFallback() {
+        func makePCM(sample: Int16, count: Int) -> Data {
+            var data = Data(capacity: count * 2)
+            for _ in 0..<count {
+                var le = sample.littleEndian
+                withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+            }
+            return data
+        }
+
+        func decodePCM(_ data: Data) -> [Int16] {
+            let count = data.count / 2
+            return data.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                return (0..<count).map { idx in
+                    let lo = UInt16(bytes[idx * 2])
+                    let hi = UInt16(bytes[idx * 2 + 1]) << 8
+                    return Int16(bitPattern: lo | hi)
+                }
+            }
+        }
+
+        let mixer = DualChannelPCMMixer(chunkSampleCount: 1600, maxBufferedSamples: 3200, systemSilenceFallbackSeconds: 0.25)
+
+        // When system audio is active within 250ms, mic buffers cleanly without emitting a second 2x stream
+        let sysFirst = mixer.appendSystemPCM(makePCM(sample: 20_000, count: 800), timestamp: 10.0)
+        XCTAssertTrue(sysFirst.isEmpty)
+
+        let micWhileSysActive = mixer.appendMicPCM(makePCM(sample: 20_000, count: 1600), timestamp: 10.05)
+        XCTAssertTrue(micWhileSysActive.isEmpty)
+
+        let sysSecond = mixer.appendSystemPCM(makePCM(sample: 20_000, count: 800), timestamp: 10.10)
+        XCTAssertEqual(sysSecond.count, 1)
+        let mixedSamples = decodePCM(sysSecond[0])
+        XCTAssertEqual(mixedSamples.count, 1600)
+        XCTAssertEqual(mixedSamples.first, Int16.max) // 20_000 + 20_000 saturates to 32_767
+        XCTAssertEqual(mixedSamples.last, Int16.max)
+
+        // When system audio has been silent for >= 0.25s, mic-only chunks emit directly
+        let micAfterSilence = mixer.appendMicPCM(makePCM(sample: 1_234, count: 1600), timestamp: 10.50)
+        XCTAssertEqual(micAfterSilence.count, 1)
+        XCTAssertEqual(decodePCM(micAfterSilence[0]).first, 1_234)
+
+        // Overflow cap drops oldest samples cleanly without crashing or exceeding chunk timing
+        let cappedSys = mixer.appendSystemPCM(makePCM(sample: 500, count: 5000), timestamp: 11.0)
+        XCTAssertEqual(cappedSys.count, 2) // maxBufferedSamples = 3200 -> 2 chunks of 1600
     }
 }

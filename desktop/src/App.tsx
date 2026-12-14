@@ -95,6 +95,13 @@ export const App: React.FC = () => {
     [s.updateSettings]
   );
 
+  const handleToggleSmoothStreaming = React.useCallback(
+    (enabled: boolean) => {
+      s.updateSettings({ enableSmoothStreaming: enabled });
+    },
+    [s.updateSettings]
+  );
+
   if (s.isMiniMode) {
     return (
       <MiniSubtitleBar
@@ -227,6 +234,7 @@ export const App: React.FC = () => {
         onChangeDomain={s.changeDomain}
         onToggleLiveTranslation={s.applyLiveTranslationToggle}
         onToggleFilterOffTopic={handleToggleFilterOffTopic}
+        onToggleSmoothStreaming={handleToggleSmoothStreaming}
         onSendQuestion={s.sendQuestion}
         onDeleteSummaryNote={s.deleteSummaryNote}
         onExportSessionMarkdown={handleExportSessionMarkdown}

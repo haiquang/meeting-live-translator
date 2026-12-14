@@ -117,7 +117,7 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
           <span className="mini-tag mini-tag-accent">{badge}</span>
           {latestVI?.text ? (
             <div ref={viewportRef} className="mini-caption-viewport">
-              <div key={latestVI.id} className="mini-caption-flow mini-caption-turn">
+              <div key={latestVI.id} className={enableSmoothStreaming ? 'mini-caption-flow mini-caption-turn' : 'mini-caption-flow'}>
                 <SmoothStreamingText
                   entryId={latestVI.id}
                   text={latestVI.text}
@@ -145,7 +145,7 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
           <span className="mini-tag mini-tag-neutral">ORIG</span>
           {latestEN?.text ? (
             <div ref={viewportRef} className="mini-caption-viewport">
-              <div key={latestEN.id} className="mini-caption-flow mini-caption-turn">
+              <div key={latestEN.id} className={enableSmoothStreaming ? 'mini-caption-flow mini-caption-turn' : 'mini-caption-flow'}>
                 <SmoothStreamingText
                   entryId={latestEN.id}
                   text={latestEN.text}
@@ -174,7 +174,7 @@ export const MiniSubtitleBar: React.FC<Props> = React.memo(({
         <>
           <span className="mini-tag mini-tag-accent">{range}</span>
           <div ref={viewportRef} className="mini-caption-viewport">
-            <div key={latestNote.id} className="mini-caption-flow mini-caption-turn">
+            <div key={latestNote.id} className={enableSmoothStreaming ? 'mini-caption-flow mini-caption-turn' : 'mini-caption-flow'}>
               <SmoothStreamingText
                 entryId={latestNote.id}
                 text={joined}

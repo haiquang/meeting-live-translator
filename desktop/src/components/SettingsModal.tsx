@@ -1044,6 +1044,12 @@ export const SettingsModal: React.FC<Props> = ({
                       onChange={(e) => onUpdate({ enableSmoothStreaming: e.target.checked })}
                     />
                   </label>
+                  <div className="settings-help-text">
+                    {t(
+                      'Bật: hiển thị chữ mượt từng cụm từ · Tắt: hiển thị theo từng batch như cũ',
+                      'On: smooth adaptive text reveal · Off: classic batch display'
+                    )}
+                  </div>
                 </section>
 
                 <div className="settings-divider" />

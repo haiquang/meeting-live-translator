@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.7] - 2026-12-14
+
+Bổ sung nút chuyển nhanh **Hiển thị: Mượt ↔ Batch** ngay trên giao diện chính và tối ưu toàn diện đường truyền + bộ nhớ ngữ cảnh cho cuộc họp dài 45–90+ phút trên cả **macOS**, **Windows** và **Ubuntu**.
+
+### Tính năng mới & Tối ưu
+
+- **Nút chuyển nhanh Mượt ↔ Batch (macOS, Windows & Ubuntu):** Thêm pill **Hiển thị: Mượt** / **Hiển thị: Batch** trên thanh trạng thái dưới cùng (8 ngôn ngữ, đồng bộ với *Cài đặt → Hiển thị*), chuyển đổi tức thì giữa cuộc họp mà không mất chữ đang hiển thị và đưa về cơ chế batch cũ khi tắt.
+- **Chống đuối & đứng hình ở cuối cuộc họp dài:** Bật `contextWindowCompression` (`slidingWindow`) kèm fallback `1007`, tự động xoay phiên WebSocket `LiveTranslateClient` mỗi ~8 phút theo nhịp `turnComplete`, thêm `backpressure guard` chống dồn gói gửi và `fast-path` bỏ qua parse frame audio 24kHz trả về không chứa chữ.
+- **Trộn System Audio + Microphone chuẩn 1.0x realtime & Giảm tải CPU (macOS):** Thêm `DualChannelPCMMixer` trộn System + Mic thành 1 luồng PCM 16kHz duy nhất, throttle `onAudioLevel` (~15 Hz), lazy-tokenize trong `SmoothTextPacer`, và đẩy auto-save Markdown ra background thread.
+- Chi tiết release notes xem tại [docs/releases/v0.3.7.md](docs/releases/v0.3.7.md).
+
 ## [0.3.6] - 2026-12-14
 
 Bản vá cải thiện trải nghiệm hàng ngày trên **macOS**: bật/tắt nóng Microphone giữa cuộc họp, đóng cửa sổ thoát sạch tiến trình khỏi Dock, và bỏ popup đòi mật khẩu Keychain khi cập nhật phiên bản mới.

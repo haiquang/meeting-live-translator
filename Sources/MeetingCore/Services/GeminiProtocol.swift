@@ -43,12 +43,23 @@ public enum GeminiProtocol {
         return "models/\(trimmed)"
     }
 
+    private static let inlineDataMarker = Data("\"inlineData\"".utf8)
+    private static let inputTranscriptionMarker = Data("\"inputTranscription\"".utf8)
+    private static let outputTranscriptionMarker = Data("\"outputTranscription\"".utf8)
+    private static let turnCompleteMarker = Data("\"turnComplete\"".utf8)
+    private static let interruptedMarker = Data("\"interrupted\"".utf8)
+    private static let goAwayMarker = Data("\"goAway\"".utf8)
+    private static let errorMarker = Data("\"error\"".utf8)
+    private static let setupCompleteMarker = Data("\"setupComplete\"".utf8)
+    private static let textFieldMarker = Data("\"text\"".utf8)
+
     public static func buildTranslateSetupJSON(
         model: String,
         targetLanguageCode: String,
         translationDomainID: String = TranslationDomain.defaultID,
         glossary: String,
-        enableTranslationOutput: Bool = true
+        enableTranslationOutput: Bool = true,
+        enableContextWindowCompression: Bool = true
     ) throws -> String {
         let resolvedCode = targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "vi" : targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetName = TargetLanguage.promptName(for: resolvedCode)
@@ -92,6 +103,12 @@ public enum GeminiProtocol {
 
         if enableTranslationOutput {
             setup["outputAudioTranscription"] = [:]
+        }
+
+        if enableContextWindowCompression {
+            setup["contextWindowCompression"] = [
+                "slidingWindow": [String: Any]()
+            ]
         }
 
         let payload: [String: Any] = ["setup": setup]
@@ -791,6 +808,19 @@ public enum GeminiProtocol {
     }
 
     public static func parseServerMessage(_ data: Data) -> GeminiServerEvent {
+        if data.count > 2048,
+           data.range(of: inlineDataMarker) != nil,
+           data.range(of: inputTranscriptionMarker) == nil,
+           data.range(of: outputTranscriptionMarker) == nil,
+           data.range(of: turnCompleteMarker) == nil,
+           data.range(of: interruptedMarker) == nil,
+           data.range(of: goAwayMarker) == nil,
+           data.range(of: errorMarker) == nil,
+           data.range(of: setupCompleteMarker) == nil,
+           data.range(of: textFieldMarker) == nil {
+            return .unknown
+        }
+
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unknown
         }

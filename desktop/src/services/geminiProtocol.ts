@@ -37,6 +37,7 @@ export function buildTranslateSetupJSON(params: {
   translationDomainID?: string;
   glossary: string;
   enableTranslationOutput?: boolean;
+  enableContextWindowCompression?: boolean;
 }): string {
   const resolvedCode = params.targetLanguageCode.trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
@@ -69,6 +70,10 @@ export function buildTranslateSetupJSON(params: {
 
   if (params.enableTranslationOutput ?? true) {
     setup.outputAudioTranscription = {};
+  }
+
+  if (params.enableContextWindowCompression ?? true) {
+    setup.contextWindowCompression = { slidingWindow: {} };
   }
 
   return JSON.stringify({ setup });
@@ -630,6 +635,21 @@ export function buildMeetingMinutesGenerateContentBody(params: {
 }
 
 export function parseServerMessage(rawJSON: string): GeminiServerEvent {
+  if (
+    rawJSON.length > 2048 &&
+    rawJSON.includes('"inlineData"') &&
+    !rawJSON.includes('"inputTranscription"') &&
+    !rawJSON.includes('"outputTranscription"') &&
+    !rawJSON.includes('"turnComplete"') &&
+    !rawJSON.includes('"interrupted"') &&
+    !rawJSON.includes('"goAway"') &&
+    !rawJSON.includes('"error"') &&
+    !rawJSON.includes('"setupComplete"') &&
+    !rawJSON.includes('"text"')
+  ) {
+    return { kind: 'unknown' };
+  }
+
   let root: Record<string, unknown>;
   try {
     root = JSON.parse(rawJSON) as Record<string, unknown>;

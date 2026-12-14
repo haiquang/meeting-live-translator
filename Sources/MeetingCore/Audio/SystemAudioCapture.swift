@@ -14,11 +14,12 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     private var stream: SCStream?
     private var audioEngine: AVAudioEngine?
     private let chunker = AudioChunkerAndVAD()
-    private let micChunker = AudioChunkerAndVAD()
+    private let mixer = DualChannelPCMMixer()
 
     private var silenceGateEnabled: Bool = true
     private var isCapturing: Bool = false
     private var captureGeneration: UInt64 = 0
+    private var lastAudioLevelDispatchAt: CFAbsoluteTime = 0
 
     private static let preferredMeetingBundleIDs: Set<String> = [
         "com.google.Chrome",
@@ -69,7 +70,8 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
         let generation = captureGeneration
         self.silenceGateEnabled = enableSilenceGate
         self.chunker.reset()
-        self.micChunker.reset()
+        self.mixer.reset()
+        self.lastAudioLevelDispatchAt = 0
         self.isCapturing = true
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -142,14 +144,14 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
         if !enabled {
             stopMicrophoneCapture()
             sampleQueue.async { [weak self] in
-                self?.micChunker.reset()
+                self?.mixer.clearMic()
             }
             return
         }
 
         guard isCapturing else { return }
         sampleQueue.async { [weak self] in
-            self?.micChunker.reset()
+            self?.mixer.clearMic()
         }
         try startMicrophoneCapture()
     }
@@ -164,9 +166,19 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
             try? await activeStream.stopCapture()
         }
         chunker.reset()
-        micChunker.reset()
+        mixer.reset()
+        lastAudioLevelDispatchAt = 0
         DispatchQueue.main.async { [weak self] in
             self?.onAudioLevel?(0)
+        }
+    }
+
+    private func emitAudioLevelThrottled(_ rms: Float) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastAudioLevelDispatchAt >= 0.066 else { return }
+        lastAudioLevelDispatchAt = now
+        DispatchQueue.main.async { [weak self] in
+            self?.onAudioLevel?(rms)
         }
     }
 
@@ -216,11 +228,15 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
 
             self.sampleQueue.async {
                 guard self.isCapturing else { return }
-                let chunks = self.micChunker.append(pcm16Data: pcmData, enableSilenceGate: self.silenceGateEnabled)
-                for item in chunks {
-                    self.onPCMChunk?(item.chunk)
-                    DispatchQueue.main.async {
-                        self.onAudioLevel?(item.rms)
+                let micRMS = PCMConverter.normalizedRMS(pcm16Data: pcmData)
+                if micRMS > 0.002 {
+                    self.emitAudioLevelThrottled(micRMS)
+                }
+                let mixedFrames = self.mixer.appendMicPCM(pcmData)
+                for frame in mixedFrames {
+                    let chunks = self.chunker.append(pcm16Data: frame, enableSilenceGate: self.silenceGateEnabled)
+                    for item in chunks {
+                        self.onPCMChunk?(item.chunk)
                     }
                 }
             }
@@ -272,13 +288,14 @@ extension SystemAudioCapture: SCStreamOutput, SCStreamDelegate {
         }
 
         let instantRMS = PCMConverter.normalizedRMS(pcm16Data: pcmData)
-        DispatchQueue.main.async { [weak self] in
-            self?.onAudioLevel?(instantRMS)
-        }
+        emitAudioLevelThrottled(instantRMS)
 
-        let chunks = chunker.append(pcm16Data: pcmData, enableSilenceGate: silenceGateEnabled)
-        for item in chunks {
-            onPCMChunk?(item.chunk)
+        let mixedFrames = mixer.appendSystemPCM(pcmData)
+        for frame in mixedFrames {
+            let chunks = chunker.append(pcm16Data: frame, enableSilenceGate: silenceGateEnabled)
+            for item in chunks {
+                onPCMChunk?(item.chunk)
+            }
         }
     }
 
@@ -295,7 +312,8 @@ extension SystemAudioCapture: SCStreamOutput, SCStreamDelegate {
         }
         stopMicrophoneCapture()
         chunker.reset()
-        micChunker.reset()
+        mixer.reset()
+        lastAudioLevelDispatchAt = 0
 
         DispatchQueue.main.async { [weak self] in
             self?.onAudioLevel?(0)

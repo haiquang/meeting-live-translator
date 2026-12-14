@@ -276,3 +276,104 @@ public final class AudioChunkerAndVAD {
         remainingHangover = 0
     }
 }
+
+/// Mixes system audio and microphone 16kHz mono PCM streams into a single 1.0x realtime
+/// 100ms (1,600-sample / 3,200-byte) stream so enabling the mic never doubles the WebSocket bitrate.
+public final class DualChannelPCMMixer {
+    public let chunkSampleCount: Int
+    public let maxBufferedSamples: Int
+    public let systemSilenceFallbackSeconds: TimeInterval
+
+    private var systemSamples: [Int16] = []
+    private var micSamples: [Int16] = []
+    private var lastSystemTimestamp: TimeInterval?
+
+    public init(
+        chunkSampleCount: Int = 1600,
+        maxBufferedSamples: Int = 6400,
+        systemSilenceFallbackSeconds: TimeInterval = 0.25
+    ) {
+        self.chunkSampleCount = max(1, chunkSampleCount)
+        self.maxBufferedSamples = max(self.chunkSampleCount, maxBufferedSamples)
+        self.systemSilenceFallbackSeconds = max(0.05, systemSilenceFallbackSeconds)
+    }
+
+    public func appendSystemPCM(_ pcm16Data: Data, timestamp: TimeInterval = CFAbsoluteTimeGetCurrent()) -> [Data] {
+        Self.appendDecodedSamples(pcm16Data, into: &systemSamples, maxBufferedSamples: maxBufferedSamples)
+        lastSystemTimestamp = timestamp
+
+        var chunks: [Data] = []
+        while systemSamples.count >= chunkSampleCount {
+            let sysSlice = Array(systemSamples.prefix(chunkSampleCount))
+            systemSamples.removeFirst(chunkSampleCount)
+
+            let micCount = min(chunkSampleCount, micSamples.count)
+            var mixed = sysSlice
+            if micCount > 0 {
+                for i in 0..<micCount {
+                    mixed[i] = Int16(clamping: Int32(sysSlice[i]) + Int32(micSamples[i]))
+                }
+                micSamples.removeFirst(micCount)
+            }
+            chunks.append(Self.encodePCM16(mixed))
+        }
+        return chunks
+    }
+
+    public func appendMicPCM(_ pcm16Data: Data, timestamp: TimeInterval = CFAbsoluteTimeGetCurrent()) -> [Data] {
+        Self.appendDecodedSamples(pcm16Data, into: &micSamples, maxBufferedSamples: maxBufferedSamples)
+
+        let systemInactive = lastSystemTimestamp.map { (timestamp - $0) >= systemSilenceFallbackSeconds } ?? true
+        guard systemInactive else {
+            return []
+        }
+
+        var chunks: [Data] = []
+        while micSamples.count >= chunkSampleCount {
+            let micSlice = Array(micSamples.prefix(chunkSampleCount))
+            micSamples.removeFirst(chunkSampleCount)
+            chunks.append(Self.encodePCM16(micSlice))
+        }
+        return chunks
+    }
+
+    public func clearMic() {
+        micSamples.removeAll(keepingCapacity: false)
+    }
+
+    public func reset() {
+        systemSamples.removeAll(keepingCapacity: false)
+        micSamples.removeAll(keepingCapacity: false)
+        lastSystemTimestamp = nil
+    }
+
+    private static func appendDecodedSamples(
+        _ data: Data,
+        into target: inout [Int16],
+        maxBufferedSamples: Int
+    ) {
+        let sampleCount = data.count / 2
+        guard sampleCount > 0 else { return }
+        target.reserveCapacity(target.count + sampleCount)
+        data.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for i in 0..<sampleCount {
+                let low = UInt16(bytes[i * 2])
+                let high = UInt16(bytes[i * 2 + 1]) << 8
+                target.append(Int16(bitPattern: low | high))
+            }
+        }
+        if target.count > maxBufferedSamples {
+            target.removeFirst(target.count - maxBufferedSamples)
+        }
+    }
+
+    private static func encodePCM16(_ samples: [Int16]) -> Data {
+        var data = Data(capacity: samples.count * 2)
+        for sample in samples {
+            var le = sample.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+}

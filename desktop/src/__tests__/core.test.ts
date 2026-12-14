@@ -55,6 +55,7 @@ import {
 import {
   LiveQuestionCoachClient,
   LiveSummaryClient,
+  LiveTranslateClient,
   LiveTranslationRefinerClient,
   ReconnectAudioBuffer,
 } from '../services/liveClients';
@@ -93,6 +94,7 @@ describe('geminiProtocol', () => {
     );
     const instrOn = withTranslation.setup.systemInstruction.parts[0].text as string;
     expect(withTranslation.setup.outputAudioTranscription).toEqual({});
+    expect(withTranslation.setup.contextWindowCompression).toEqual({ slidingWindow: {} });
     expect(instrOn).toContain('Software Engineering');
     expect(instrOn).toContain('OKR = Mục tiêu & Kết quả');
 
@@ -102,9 +104,45 @@ describe('geminiProtocol', () => {
         targetLanguageCode: 'vi',
         glossary: '',
         enableTranslationOutput: false,
+        enableContextWindowCompression: false,
       })
     );
     expect(transcriptOnly.setup.outputAudioTranscription).toBeUndefined();
+    expect(transcriptOnly.setup.contextWindowCompression).toBeUndefined();
+
+    // Fast-path skips large pure inlineData audio frames without JSON parse overhead, while preserving mixed frames
+    const largeAudio = 'A'.repeat(4096);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          serverContent: {
+            modelTurn: {
+              parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: largeAudio } }],
+            },
+          },
+        })
+      )
+    ).toEqual({ kind: 'unknown' });
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          serverContent: {
+            modelTurn: {
+              parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: largeAudio } }],
+            },
+            outputTranscription: { text: 'Xin chào' },
+            turnComplete: true,
+          },
+        })
+      )
+    ).toEqual({
+      kind: 'serverContent',
+      inputText: undefined,
+      outputText: 'Xin chào',
+      modelText: undefined,
+      turnComplete: true,
+      interrupted: false,
+    });
   });
 
   it('builds summary setup, interval prompts, question coach prompt, and minutes body', () => {
@@ -612,6 +650,87 @@ describe('LiveSummaryClient, Refiner & QuestionCoach AUDIO modality fallback', (
 
       expect(answer).toContain('Kết quả Audio Fallback thành công');
       expect(MockWebSocket.instances).toHaveLength(2);
+      client.disconnect();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
+  });
+
+  it('LiveTranslateClient falls back when contextWindowCompression is rejected (1007) and guards send backpressure', async () => {
+    class TranslateMockWebSocket {
+      static instances: TranslateMockWebSocket[] = [];
+      static OPEN = 1;
+      readyState = 1;
+      bufferedAmount = 0;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+
+      constructor(_url: string) {
+        TranslateMockWebSocket.instances.push(this);
+        queueMicrotask(() => {
+          this.onopen?.();
+        });
+      }
+
+      send(data: string): void {
+        this.sent.push(data);
+        const parsed = JSON.parse(data) as {
+          setup?: { contextWindowCompression?: unknown };
+        };
+        if (parsed.setup) {
+          if (parsed.setup.contextWindowCompression) {
+            queueMicrotask(() => {
+              this.onclose?.({ code: 1007, reason: 'Invalid contextWindowCompression field' });
+            });
+          } else {
+            queueMicrotask(() => {
+              this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+            });
+          }
+        }
+      }
+
+      close(_code?: number): void {
+        this.readyState = 3;
+      }
+    }
+
+    const origWS = globalThis.WebSocket;
+    TranslateMockWebSocket.instances = [];
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = TranslateMockWebSocket;
+    try {
+      const client = new LiveTranslateClient({ maxBufferedBytes: 1024 });
+      await new Promise<void>((resolve) => {
+        client.onStateChange = (state) => {
+          if (state.kind === 'connected') resolve();
+        };
+        client.connect({
+          apiKey: 'test-key',
+          model: 'models/gemini-4-live-translate',
+          targetLanguageCode: 'vi',
+          glossary: '',
+        });
+      });
+
+      expect(TranslateMockWebSocket.instances).toHaveLength(2);
+      const firstSetup = JSON.parse(TranslateMockWebSocket.instances[0].sent[0]);
+      const secondSetup = JSON.parse(TranslateMockWebSocket.instances[1].sent[0]);
+      expect(firstSetup.setup.contextWindowCompression).toEqual({ slidingWindow: {} });
+      expect(secondSetup.setup.contextWindowCompression).toBeUndefined();
+
+      const activeSocket = TranslateMockWebSocket.instances[1];
+      activeSocket.bufferedAmount = 0;
+      client.sendAudioChunk('AQID');
+      expect(activeSocket.sent).toHaveLength(2);
+
+      // When bufferedAmount exceeds maxBufferedBytes, stale frames are dropped instead of piling up
+      activeSocket.bufferedAmount = 4096;
+      client.sendAudioChunk('BAUG');
+      expect(activeSocket.sent).toHaveLength(2);
+
       client.disconnect();
     } finally {
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;

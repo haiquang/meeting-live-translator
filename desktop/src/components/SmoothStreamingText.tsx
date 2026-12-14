@@ -64,11 +64,15 @@ export const SmoothStreamingText: React.FC<Props> = React.memo(
     const rafIdRef = useRef<number | null>(null);
     const isFinalRef = useRef(isFinal);
     isFinalRef.current = isFinal;
+    const prevEffectEntryIdRef = useRef<string>(entryId);
 
     const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Reset state when entryId switches or smoothing is toggled
     useEffect(() => {
+      const entrySwitched = prevEffectEntryIdRef.current !== entryId;
+      prevEffectEntryIdRef.current = entryId;
+
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -78,7 +82,7 @@ export const SmoothStreamingText: React.FC<Props> = React.memo(
         settleTimerRef.current = null;
       }
 
-      if (!enabled || initialFinalRef.current) {
+      if (!enabled || initialFinalRef.current || !entrySwitched) {
         revealRef.current = createSmoothRevealState(text, true);
         burstsRef.current = [];
         setRenderSnapshot({ settled: text, bursts: [], refinedSettle: false });
@@ -236,7 +240,7 @@ export const SmoothStreamingText: React.FC<Props> = React.memo(
 
     const combinedClass = [
       className,
-      renderSnapshot.refinedSettle ? 'text-refined-settle' : '',
+      enabled && renderSnapshot.refinedSettle ? 'text-refined-settle' : '',
     ]
       .filter(Boolean)
       .join(' ');

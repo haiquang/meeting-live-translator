@@ -75,6 +75,9 @@ private final class SmoothTextDriver: ObservableObject {
         if !enabled {
             timerTask?.cancel()
             timerTask = nil
+            settleResetTask?.cancel()
+            settleResetTask = nil
+            refinedOpacity = 1.0
             pacer = SmoothTextPacer(initialText: text, showImmediately: true)
             bursts = []
             settledText = text
@@ -295,7 +298,7 @@ struct SmoothStreamingTextView: View {
             .font(font)
             .lineSpacing(lineSpacing)
             .shadow(color: shadowColor, radius: shadowRadius, y: shadowRadius > 0 ? 1 : 0)
-            .opacity(driver.refinedOpacity)
+            .opacity(enabled ? driver.refinedOpacity : 1.0)
             .modifier(SelectableTextModifier(isSelectable: isSelectable))
             .onAppear { syncDriver() }
             .onChange(of: entryKey) { syncDriver() }
@@ -317,7 +320,7 @@ struct SmoothStreamingTextView: View {
     }
 
     private var renderedText: Text {
-        if driver.isSkipping {
+        if !enabled || driver.isSkipping {
             return Text(text).foregroundColor(foregroundColor)
         }
         var composed = Text(driver.settledText).foregroundColor(foregroundColor)

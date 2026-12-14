@@ -1456,6 +1456,41 @@ struct ContentView: View {
 
             Spacer()
 
+            Button {
+                settings.enableSmoothStreaming.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(settings.enableSmoothStreaming ? StudioTheme.accentEmerald : StudioTheme.inkMuted.opacity(0.6))
+                        .frame(width: 5.5, height: 5.5)
+                    Text(settings.enableSmoothStreaming
+                        ? t("Hiển thị: Mượt", "Display: Smooth")
+                        : t("Hiển thị: Batch", "Display: Batch"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(settings.enableSmoothStreaming ? StudioTheme.inkPrimary : StudioTheme.inkSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(settings.enableSmoothStreaming ? Color(hex: 0x113334, alpha: 0.95) : StudioTheme.controlFillSolid)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .stroke(
+                            settings.enableSmoothStreaming ? StudioTheme.accentTealBright.opacity(0.45) : StudioTheme.elevatedBorder,
+                            lineWidth: 1
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .help(t(
+                "Bật: hiển thị chữ mượt từng cụm từ · Tắt: hiển thị theo từng batch như cũ",
+                "On: smooth adaptive text reveal · Off: classic batch display"
+            ))
+
             if settings.trimmedAPIKey.isEmpty {
                 Button(t("Thiếu API Key — Nhấn để cài đặt", "Missing API Key — Click to Configure")) {
                     showSettings = true

@@ -118,7 +118,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
     public private(set) var targetText: String
     private var targetChars: [Character]
     private var stepEndOffsets: [Int]
-    private var wordEndOffsets: [Int]
     public private(set) var displayedCharCount: Int
     public private(set) var carryMs: Double
     public private(set) var observedMsPerChar: Double?
@@ -144,11 +143,9 @@ public struct SmoothTextPacer: Sendable, Equatable {
 
     public init(initialText: String = "", showImmediately: Bool = false) {
         let chars = Array(initialText)
-        let words = SmoothTextTokenizer.tokenize(initialText)
         self.targetText = initialText
         self.targetChars = chars
         self.stepEndOffsets = Self.buildGraphemeStepOffsets(chars)
-        self.wordEndOffsets = Self.buildTokenEndOffsets(words)
         self.displayedCharCount = showImmediately ? chars.count : 0
         self.carryMs = 0
         self.observedMsPerChar = nil
@@ -232,7 +229,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
 
         let nextChars = Array(nextText)
         let nextSteps = Self.buildGraphemeStepOffsets(nextChars)
-        let nextWords = Self.buildTokenEndOffsets(SmoothTextTokenizer.tokenize(nextText))
 
         let deltaChars = max(0, nextChars.count - targetChars.count)
         if !snap, deltaChars >= 4, let prevAt = lastSyncAtMs, let nowMs {
@@ -250,7 +246,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
             targetText = nextText
             targetChars = nextChars
             stepEndOffsets = nextSteps
-            wordEndOffsets = nextWords
             displayedCharCount = nextChars.count
             carryMs = 0
             return
@@ -260,7 +255,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
             targetText = nextText
             targetChars = nextChars
             stepEndOffsets = nextSteps
-            wordEndOffsets = nextWords
             displayedCharCount = 0
             if !nextChars.isEmpty {
                 carryMs = max(carryMs, 80.0)
@@ -284,7 +278,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
             targetText = nextText
             targetChars = nextChars
             stepEndOffsets = nextSteps
-            wordEndOffsets = nextWords
             displayedCharCount = nextChars.count
             carryMs = 0
             return
@@ -295,6 +288,7 @@ public struct SmoothTextPacer: Sendable, Equatable {
         let isExtension = commonChars >= prevTrimmedLen
         if !isExtension {
             if smoothReplace {
+                let nextWords = Self.buildTokenEndOffsets(SmoothTextTokenizer.tokenize(nextText))
                 var safeWordPrefixEnd = 0
                 for end in nextWords {
                     if end <= commonChars {
@@ -306,7 +300,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
                 targetText = nextText
                 targetChars = nextChars
                 stepEndOffsets = nextSteps
-                wordEndOffsets = nextWords
                 displayedCharCount = safeWordPrefixEnd
                 carryMs = safeWordPrefixEnd < nextChars.count ? 80.0 : 0.0
                 return
@@ -315,7 +308,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
             targetText = nextText
             targetChars = nextChars
             stepEndOffsets = nextSteps
-            wordEndOffsets = nextWords
             displayedCharCount = nextChars.count
             carryMs = 0
             return
@@ -324,7 +316,6 @@ public struct SmoothTextPacer: Sendable, Equatable {
         targetText = nextText
         targetChars = nextChars
         stepEndOffsets = nextSteps
-        wordEndOffsets = nextWords
         displayedCharCount = commonChars
     }
 
