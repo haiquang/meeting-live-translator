@@ -684,7 +684,6 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         let previousTask = audioLifecycleTask
         let captureSource = selectedSource
-        let captureMic = settings.captureMicrophone
         let silenceGate = settings.enableSilenceGate
 
         audioLifecycleTask = Task { @MainActor [weak self] in
@@ -693,9 +692,10 @@ public final class MeetingSessionViewModel: ObservableObject {
             do {
                 try await self.audioCapture.start(
                     source: captureSource,
-                    captureMicrophone: captureMic,
+                    captureMicrophone: false,
                     enableSilenceGate: silenceGate
                 )
+                await self.attachMicrophoneIfEnabled()
             } catch {
                 guard self.isRunning else { return }
                 if isAutoResume {
@@ -818,7 +818,6 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         let previousTask = audioLifecycleTask
         let captureSource = selectedSource
-        let captureMic = settings.captureMicrophone
         let silenceGate = settings.enableSilenceGate
 
         audioLifecycleTask = Task { @MainActor [weak self] in
@@ -827,9 +826,10 @@ public final class MeetingSessionViewModel: ObservableObject {
             do {
                 try await self.audioCapture.start(
                     source: captureSource,
-                    captureMicrophone: captureMic,
+                    captureMicrophone: false,
                     enableSilenceGate: silenceGate
                 )
+                await self.attachMicrophoneIfEnabled()
             } catch {
                 guard self.isRunning, !self.isPaused else { return }
                 self.isPaused = true
@@ -846,6 +846,51 @@ public final class MeetingSessionViewModel: ObservableObject {
                     error.localizedDescription
                 )
             }
+        }
+    }
+
+    public func toggleMicrophone() {
+        let next = !settings.captureMicrophone
+        settings.captureMicrophone = next
+
+        if !next {
+            if isRunning && !isPaused {
+                try? audioCapture.setMicrophoneEnabled(false)
+            }
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.audioLifecycleTask?.value
+            await self.attachMicrophoneIfEnabled()
+        }
+    }
+
+    @MainActor
+    private func attachMicrophoneIfEnabled() async {
+        guard settings.captureMicrophone else { return }
+        let lang = settings.appLanguage
+        let granted = await SystemAudioCapture.requestMicrophonePermissionIfNeeded()
+        guard granted else {
+            settings.captureMicrophone = false
+            errorBanner = lang.text(
+                "Chưa có quyền Microphone. Hãy bật quyền trong System Settings > Privacy & Security > Microphone.",
+                "Microphone permission denied. Enable it in System Settings > Privacy & Security > Microphone."
+            )
+            return
+        }
+
+        guard isRunning, !isPaused, settings.captureMicrophone else { return }
+        do {
+            try audioCapture.setMicrophoneEnabled(true)
+        } catch {
+            settings.captureMicrophone = false
+            errorBanner = lang.format(
+                "Không thể bật Microphone: {0}",
+                "Unable to enable Microphone: {0}",
+                error.localizedDescription
+            )
         }
     }
 
@@ -1890,6 +1935,13 @@ public final class MeetingSessionViewModel: ObservableObject {
             sessionStartedAt: startedAt,
             directoryPath: directory
         )
+    }
+
+    public func prepareForTermination() {
+        flushAutoSaveOnTerminate()
+        if isRunning || isPaused {
+            stop()
+        }
     }
 
     private var hasSessionContent: Bool {

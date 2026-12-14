@@ -125,6 +125,25 @@ struct MiniSubtitleView: View {
             Spacer(minLength: 4)
 
             Button {
+                viewModel.toggleMicrophone()
+            } label: {
+                Image(systemName: settings.captureMicrophone ? "mic.fill" : "mic.slash.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(settings.captureMicrophone ? StudioTheme.accentTealBright : StudioTheme.inkSecondary)
+                    .frame(width: 24, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(settings.captureMicrophone ? Color(hex: 0x113334, alpha: 0.94) : StudioTheme.controlFillSolid.opacity(0.92))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(t("Bật / Tắt Microphone", "Toggle Microphone"))
+
+            Button {
                 cycleMiniOpacity()
             } label: {
                 HStack(spacing: 3) {

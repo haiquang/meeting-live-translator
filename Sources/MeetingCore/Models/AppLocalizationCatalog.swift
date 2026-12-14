@@ -2590,6 +2590,39 @@ public enum AppLocalizationCatalog {
             fr: "Client OAuth personnalisé (Avancé)",
             es: "Cliente OAuth personalizado (Avanzado)",
             de: "Eigener OAuth-Client (Erweitert)"
+        ),
+        // MARK: - Live Microphone Hot-Toggle
+        "Toggle capturing your own voice via Microphone anytime (off by default to preserve Bluetooth audio quality)": LocalizedSet(
+            zh: "随时开关麦克风以录入自己的声音（默认关闭以保持蓝牙耳机音质）",
+            ja: "通話中でもいつでもマイク録音をオン/オフできます（Bluetooth 音質維持のため既定はオフ）",
+            ko: "회의 중 언제든지 마이크 녹음을 켜거나 끌 수 있습니다 (블루투스 음질 유지를 위해 기본값 끔)",
+            fr: "Activer/désactiver votre microphone à tout moment (désactivé par défaut pour préserver l'audio Bluetooth)",
+            es: "Activa o desactiva tu micrófono en cualquier momento (desactivado por defecto para conservar el audio Bluetooth)",
+            de: "Eigenes Mikrofon jederzeit ein-/ausschalten (standardmäßig aus für beste Bluetooth-Audioqualität)"
+        ),
+        "Toggle Microphone": LocalizedSet(
+            zh: "开启 / 关闭麦克风",
+            ja: "マイクのオン / オフ",
+            ko: "마이크 켜기 / 끄기",
+            fr: "Activer / Désactiver le micro",
+            es: "Activar / Desactivar micrófono",
+            de: "Mikrofon ein / aus"
+        ),
+        "Microphone permission denied. Enable it in System Settings > Privacy & Security > Microphone.": LocalizedSet(
+            zh: "缺少麦克风权限。请在 系统设置 > 隐私与安全性 > 麦克风 中启用权限。",
+            ja: "マイクの権限がありません。「システム設定 > プライバシーとセキュリティ > マイク」で許可してください。",
+            ko: "마이크 권한이 거부되었습니다. 시스템 설정 > 개인정보 보호 및 보안 > 마이크에서 허용해 주세요.",
+            fr: "Autorisation du microphone refusée. Activez-la dans Réglages Système > Confidentialité et sécurité > Microphone.",
+            es: "Permiso de micrófono denegado. Actívalo en Ajustes del Sistema > Privacidad y seguridad > Micrófono.",
+            de: "Mikrofonberechtigung verweigert. Aktiviere sie unter Systemeinstellungen > Datenschutz & Sicherheit > Mikrofon."
+        ),
+        "Unable to enable Microphone: {0}": LocalizedSet(
+            zh: "无法开启麦克风：{0}",
+            ja: "マイクを有効にできません：{0}",
+            ko: "마이크를 켤 수 없습니다: {0}",
+            fr: "Impossible d'activer le microphone : {0}",
+            es: "No se pudo activar el micrófono: {0}",
+            de: "Mikrofon konnte nicht aktiviert werden: {0}"
         )
     ]
 }

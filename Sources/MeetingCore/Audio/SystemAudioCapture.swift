@@ -10,6 +10,7 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     public var onUnexpectedStop: ((String) -> Void)?
 
     private let sampleQueue = DispatchQueue(label: "com.meetinglivetranslator.audio.sample", qos: .userInteractive)
+    private let micLock = NSLock()
     private var stream: SCStream?
     private var audioEngine: AVAudioEngine?
     private let chunker = AudioChunkerAndVAD()
@@ -120,8 +121,37 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
         self.stream = newStream
 
         if captureMicrophone {
-            try startMicrophoneCapture()
+            try setMicrophoneEnabled(true)
         }
+    }
+
+    public static func requestMicrophonePermissionIfNeeded() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await AVCaptureDevice.requestAccess(for: .audio)
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    public func setMicrophoneEnabled(_ enabled: Bool) throws {
+        if !enabled {
+            stopMicrophoneCapture()
+            sampleQueue.async { [weak self] in
+                self?.micChunker.reset()
+            }
+            return
+        }
+
+        guard isCapturing else { return }
+        sampleQueue.async { [weak self] in
+            self?.micChunker.reset()
+        }
+        try startMicrophoneCapture()
     }
 
     public func stop() async {
@@ -147,11 +177,22 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func startMicrophoneCapture() throws {
+        micLock.lock()
+        defer { micLock.unlock() }
+
+        if audioEngine != nil {
+            return
+        }
+
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            return
+            throw NSError(
+                domain: "SystemAudioCapture",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "Không tìm thấy thiết bị Microphone khả dụng."]
+            )
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
@@ -186,15 +227,24 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
         }
 
         engine.prepare()
-        try engine.start()
-        self.audioEngine = engine
+        do {
+            try engine.start()
+            self.audioEngine = engine
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            throw error
+        }
     }
 
     private func stopMicrophoneCapture() {
-        if let engine = audioEngine {
+        micLock.lock()
+        let engine = audioEngine
+        audioEngine = nil
+        micLock.unlock()
+
+        if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            audioEngine = nil
         }
     }
 }

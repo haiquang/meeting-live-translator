@@ -12,7 +12,7 @@ public actor GoogleDriveClient {
     private var dayFolderCache: [String: String] = [:]
 
     public init(
-        tokenStore: GoogleDriveTokenStoring = GoogleDriveKeychainStore(),
+        tokenStore: GoogleDriveTokenStoring = GoogleDriveFileTokenStore(),
         session: URLSession = .shared
     ) {
         self.tokenStore = tokenStore

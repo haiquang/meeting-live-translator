@@ -347,14 +347,20 @@ struct ContentView: View {
             // Grouped icon toggles (Mic, Ghim, Ẩn Share) — compact & zero clipping
             HStack(spacing: 2) {
                 StudioIconToggle(
-                    isOn: $settings.captureMicrophone,
+                    isOn: Binding(
+                        get: { settings.captureMicrophone },
+                        set: { desired in
+                            if desired != settings.captureMicrophone {
+                                viewModel.toggleMicrophone()
+                            }
+                        }
+                    ),
                     activeIcon: "mic.fill",
                     inactiveIcon: "mic.slash.fill",
                     tooltip: t(
-                        "Thu thêm giọng của bạn qua Microphone (tắt mặc định để giữ chất lượng tai nghe Bluetooth)",
-                        "Also capture your own voice via Microphone (off by default to preserve Bluetooth audio quality)"
+                        "Bật/tắt thu thêm giọng của bạn qua Microphone ngay cả khi đang họp (tắt mặc định để giữ chất lượng tai nghe Bluetooth)",
+                        "Toggle capturing your own voice via Microphone anytime (off by default to preserve Bluetooth audio quality)"
                     ),
-                    isDisabled: viewModel.isRunning,
                     inPill: true
                 )
 

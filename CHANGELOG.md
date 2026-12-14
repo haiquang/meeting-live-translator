@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.6] - 2026-12-14
+
+Bản vá cải thiện trải nghiệm hàng ngày trên **macOS**: bật/tắt nóng Microphone giữa cuộc họp, đóng cửa sổ thoát sạch tiến trình khỏi Dock, và bỏ popup đòi mật khẩu Keychain khi cập nhật phiên bản mới.
+
+### Cải tiến & Sửa lỗi
+
+- **Bật / tắt nóng Microphone giữa phiên họp (macOS Full & Mini Mode):** Cho phép bật hoặc tắt Microphone ngay cả khi đang ghi cuộc họp mà không gián đoạn luồng thu âm hệ thống hay kết nối Gemini, kèm nút Mic gọn trên chế độ Mini và kiểm tra quyền hệ thống an toàn.
+- **Sửa lỗi đóng cửa sổ nhưng còn chấm chạy dưới Dock (macOS):** Tự động lưu phiên cuối, dừng thu âm và thoát ứng dụng hoàn toàn khi đóng cửa sổ chính.
+- **Loại bỏ popup mật khẩu Keychain khi cập nhật (macOS):** Chuyển lưu token Google Drive sang tệp `gdrive-tokens.json` phân quyền `0600` trong `Application Support`.
+- Chi tiết release notes xem tại [docs/releases/v0.3.6.md](docs/releases/v0.3.6.md).
+
 ## [0.3.5] - 2026-12-12
 
 Bổ sung tính năng đồng bộ Biên bản, Transcript & Bản dịch lên **Google Drive** và thiết kế lại cửa sổ **Cài đặt 5 tab** trên cả **macOS**, **Windows** và **Ubuntu**.

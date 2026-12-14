@@ -2,8 +2,36 @@ import SwiftUI
 import AppKit
 import MeetingCore
 
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onWillTerminate: (@MainActor () -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let window = sender.windows.first(where: { $0.canBecomeMain }) ?? sender.windows.first {
+                if window.isMiniaturized {
+                    window.deminiaturize(nil)
+                }
+                window.makeKeyAndOrderFront(nil)
+            }
+            sender.activate(ignoringOtherApps: true)
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            onWillTerminate?()
+        }
+    }
+}
+
 @main
 struct MeetingLiveTranslatorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var settings: AppSettings
     @StateObject private var viewModel: MeetingSessionViewModel
     @State private var isMiniMode: Bool = false
@@ -26,7 +54,7 @@ struct MeetingLiveTranslatorApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Meeting Live Translator") {
+        Window("Meeting Live Translator", id: "main") {
             Group {
                 if isMiniMode {
                     MiniSubtitleView(
@@ -45,8 +73,14 @@ struct MeetingLiveTranslatorApp: App {
                 }
             }
             .preferredColorScheme(.dark)
+            .onAppear {
+                let vm = viewModel
+                appDelegate.onWillTerminate = { [weak vm] in
+                    vm?.prepareForTermination()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                viewModel.flushAutoSaveOnTerminate()
+                viewModel.prepareForTermination()
             }
             .background(
                 WindowAccessor(
@@ -54,7 +88,10 @@ struct MeetingLiveTranslatorApp: App {
                     fullModeAlwaysOnTop: settings.fullModeAlwaysOnTop,
                     hideFromScreenShare: settings.hideFromScreenShare,
                     fullModeOpacity: settings.fullModeOpacity,
-                    miniOpacity: settings.miniOpacity
+                    miniOpacity: settings.miniOpacity,
+                    onMainWindowClosed: { [weak vm = viewModel] in
+                        vm?.prepareForTermination()
+                    }
                 )
             )
         }
@@ -76,11 +113,20 @@ struct WindowAccessor: NSViewRepresentable {
     let hideFromScreenShare: Bool
     let fullModeOpacity: Double
     let miniOpacity: Double
+    let onMainWindowClosed: () -> Void
 
     final class Coordinator {
         var lastAppliedMiniMode: Bool?
         var savedFullFrame: NSRect?
         var savedMiniFrame: NSRect?
+        weak var observedWindow: NSWindow?
+        var closeObserver: NSObjectProtocol?
+
+        deinit {
+            if let closeObserver {
+                NotificationCenter.default.removeObserver(closeObserver)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -103,6 +149,30 @@ struct WindowAccessor: NSViewRepresentable {
 
     private func applyWindowState(for window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
+
+        if coordinator.observedWindow !== window {
+            if let existingObserver = coordinator.closeObserver {
+                NotificationCenter.default.removeObserver(existingObserver)
+                coordinator.closeObserver = nil
+            }
+            coordinator.observedWindow = window
+            let closeHandler = onMainWindowClosed
+            coordinator.closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    closeHandler()
+                }
+                DispatchQueue.main.async {
+                    let hasVisibleMain = NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+                    if !hasVisibleMain {
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
 
         window.appearance = NSAppearance(named: .darkAqua)
 

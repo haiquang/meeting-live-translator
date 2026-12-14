@@ -7,6 +7,53 @@ public protocol GoogleDriveTokenStoring: Sendable {
     func delete() throws
 }
 
+public final class GoogleDriveFileTokenStore: GoogleDriveTokenStoring {
+    public let fileURL: URL
+
+    public static var defaultFileURL: URL {
+        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support"), isDirectory: true)
+        return baseURL
+            .appendingPathComponent("MeetingLiveTranslator", isDirectory: true)
+            .appendingPathComponent("gdrive-tokens.json", isDirectory: false)
+    }
+
+    public init(fileURL: URL = GoogleDriveFileTokenStore.defaultFileURL) {
+        self.fileURL = fileURL
+    }
+
+    public func load() -> GoogleDriveTokens? {
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(GoogleDriveTokens.self, from: data)
+    }
+
+    public func save(_ tokens: GoogleDriveTokens) throws {
+        let fm = FileManager.default
+        let dirURL = fileURL.deletingLastPathComponent()
+        try fm.createDirectory(
+            at: dirURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: Int16(0o700))]
+        )
+        let encoded = try JSONEncoder().encode(tokens)
+        try encoded.write(to: fileURL, options: .atomic)
+        try fm.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o600))],
+            ofItemAtPath: fileURL.path
+        )
+    }
+
+    public func delete() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: fileURL.path) {
+            try fm.removeItem(at: fileURL)
+        }
+    }
+}
+
 public final class GoogleDriveKeychainStore: GoogleDriveTokenStoring {
     private let service: String
     private let account: String

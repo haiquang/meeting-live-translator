@@ -1659,4 +1659,41 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(resolvedCustom.isCustom)
         XCTAssertTrue(resolvedCustom.useFullScope)
     }
+
+    func testSystemAudioCaptureHotToggleMicrophoneSafeWhenIdle() throws {
+        let capture = SystemAudioCapture()
+        // Disabling microphone or requesting enable while idle must be safe no-ops without crashing
+        XCTAssertNoThrow(try capture.setMicrophoneEnabled(false))
+        XCTAssertNoThrow(try capture.setMicrophoneEnabled(true))
+    }
+
+    func testGoogleDriveFileTokenStoreRoundTripAndPermissions() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MLTTokenStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("gdrive-tokens.json", isDirectory: false)
+        let store = GoogleDriveFileTokenStore(fileURL: fileURL)
+        XCTAssertNil(store.load())
+
+        let expires = Date(timeIntervalSince1970: 1_800_000_000)
+        let tokens = GoogleDriveTokens(
+            accessToken: "ya29.test-access",
+            refreshToken: "1//test-refresh",
+            expiresAt: expires,
+            connectedEmail: "user@example.com",
+            grantedScope: "https://www.googleapis.com/auth/drive.file"
+        )
+        try store.save(tokens)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let posix = attrs[.posixPermissions] as? NSNumber
+        XCTAssertEqual(posix?.intValue, 0o600)
+
+        let loaded = store.load()
+        XCTAssertEqual(loaded, tokens)
+
+        try store.delete()
+        XCTAssertNil(store.load())
+    }
 }
