@@ -217,6 +217,7 @@ export const App: React.FC = () => {
         t={s.t}
         targetLanguageCode={s.settings.targetLanguageCode}
         translationDomainID={s.settings.translationDomainID}
+        glossaryContext={s.settings.glossaryContext}
         enableLiveTranslation={s.settings.enableLiveTranslation}
         filterOffTopicChatter={s.settings.filterOffTopicChatter}
         enableSmoothStreaming={s.settings.enableSmoothStreaming}
@@ -227,11 +228,14 @@ export const App: React.FC = () => {
         stageSummaries={s.stageSummaries}
         questionMessages={s.questionMessages}
         isGeneratingQuestion={s.isGeneratingQuestion}
+        refiningVIEntryIDs={s.refiningVIEntryIDs}
         translateState={s.translateState}
         summaryState={s.summaryState}
         refinerState={s.refinerState}
         onChangeTargetLanguage={s.changeTargetLanguage}
         onChangeDomain={s.changeDomain}
+        onApplyGlossaryContext={s.applyGlossaryContext}
+        onRefineTranslationRow={s.refineTranslationRow}
         onToggleLiveTranslation={s.applyLiveTranslationToggle}
         onToggleFilterOffTopic={handleToggleFilterOffTopic}
         onToggleSmoothStreaming={handleToggleSmoothStreaming}

@@ -11,6 +11,8 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showOpacityPopover = false
     @State private var showDomainPopover = false
+    @State private var showQuickContextPopover = false
+    @State private var quickContextDraft = ""
     @State private var showMinutesSheet = false
     @State private var showClearConfirm = false
     @State private var autoScrollEN = true
@@ -717,6 +719,46 @@ struct ContentView: View {
                         }
                     }
 
+                    let hasGlossary = !settings.glossaryContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Button {
+                        quickContextDraft = settings.glossaryContext
+                        showQuickContextPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.book.closed")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(t("Ngữ cảnh", "Context"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .lineLimit(1)
+                            if hasGlossary {
+                                Circle()
+                                    .fill(StudioTheme.accentEmerald)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .foregroundStyle(hasGlossary ? StudioTheme.accentTealBright : StudioTheme.inkSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(hasGlossary ? Color(hex: 0x113334, alpha: 0.95) : StudioTheme.controlFillSolid)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(hasGlossary ? StudioTheme.accentTealBright.opacity(0.45) : StudioTheme.elevatedBorder, lineWidth: 1)
+                        )
+                        .shadow(color: buttonShadow, radius: 2, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(t(
+                        "Nhập nhanh từ khóa, tên người, hệ thống để dịch live chuẩn ngay từ lượt đầu",
+                        "Quickly add names, projects, or terms for accurate first-pass live translation"
+                    ))
+                    .popover(isPresented: $showQuickContextPopover, arrowEdge: .bottom) {
+                        quickContextPopoverContent
+                    }
+
                     Button {
                         settings.enableLiveTranslation.toggle()
                     } label: {
@@ -859,14 +901,90 @@ struct ContentView: View {
                     isPrimaryTrack: isPrimaryTrack,
                     enableContextRefiner: settings.enableContextRefiner,
                     enableSmoothStreaming: settings.enableSmoothStreaming,
+                    refiningEntryIDs: isPrimaryTrack ? viewModel.refiningVIEntryIDs : [],
                     isTransparent: isTransparent,
                     textShadow: textShadow,
                     lang: lang,
-                    autoScroll: autoScroll
+                    autoScroll: autoScroll,
+                    onRefineEntry: isPrimaryTrack ? { entryID in
+                        viewModel.refineTranslationEntry(viEntryID: entryID)
+                    } : nil
                 )
             }
         }
         .background(surface.opacity(bgAlpha))
+    }
+
+    private var quickContextPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(t("Ngữ cảnh & Từ khóa cuộc họp", "Meeting Context & Keywords"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(StudioTheme.inkPrimary)
+                Text(t(
+                    "Nhập tên người, dự án, thuật ngữ để dịch live chuẩn ngay từ lượt đầu.",
+                    "Add names, projects, or terms so live translation gets them right on the first pass."
+                ))
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $quickContextDraft)
+                    .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(minHeight: 84, maxHeight: 130)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(StudioTheme.canvasRecessed)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                    )
+
+                if quickContextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(t(
+                        "VD: Họp EUDR với Fabien, Isabelle; hệ thống Upchain, pre-prod 2, test tenant",
+                        "e.g. EUDR meeting with Fabien, Isabelle; Upchain, pre-prod 2, test tenant"
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(StudioTheme.inkMuted)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 10)
+                    .allowsHitTesting(false)
+                }
+            }
+
+            HStack {
+                Button(t("Xóa", "Clear")) {
+                    quickContextDraft = ""
+                    viewModel.applyGlossaryContext("")
+                    showQuickContextPopover = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(
+                    quickContextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && settings.glossaryContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+
+                Spacer()
+
+                Button(t("Áp dụng ngay", "Apply now")) {
+                    viewModel.applyGlossaryContext(quickContextDraft)
+                    showQuickContextPopover = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StudioTheme.accentTeal)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+        .background(StudioTheme.toolbarSurface)
     }
 
     // MARK: - Bottom Context Summary Drawer
@@ -1674,10 +1792,12 @@ private struct TranscriptColumnScrollList: View {
     let isPrimaryTrack: Bool
     let enableContextRefiner: Bool
     let enableSmoothStreaming: Bool
+    let refiningEntryIDs: Set<UUID>
     let isTransparent: Bool
     let textShadow: Color
     let lang: AppLanguage
     @Binding var autoScroll: Bool
+    var onRefineEntry: ((UUID) -> Void)?
 
     @State private var lastScrollAt: CFAbsoluteTime = 0
 
@@ -1689,15 +1809,18 @@ private struct TranscriptColumnScrollList: View {
                         let rowScrollTrigger: (() -> Void)? = (!entry.isFinal && autoScroll)
                             ? { scrollToBottomThrottled(proxy: proxy, targetID: entry.id) }
                             : nil
+                        let refiningThisRow = isPrimaryTrack && refiningEntryIDs.contains(entry.id)
                         TranscriptRowView(
                             entry: entry,
                             isPrimaryTrack: isPrimaryTrack,
                             enableContextRefiner: enableContextRefiner,
                             enableSmoothStreaming: enableSmoothStreaming,
+                            isRefining: refiningThisRow,
                             isTransparent: isTransparent,
                             textShadow: textShadow,
                             lang: lang,
-                            onRevealProgress: rowScrollTrigger
+                            onRevealProgress: rowScrollTrigger,
+                            onRefine: onRefineEntry.map { handler in { handler(entry.id) } }
                         )
                         .equatable()
                         .id(entry.id)
@@ -1730,10 +1853,14 @@ private struct TranscriptRowView: View, Equatable {
     let isPrimaryTrack: Bool
     let enableContextRefiner: Bool
     let enableSmoothStreaming: Bool
+    let isRefining: Bool
     let isTransparent: Bool
     let textShadow: Color
     let lang: AppLanguage
     var onRevealProgress: (() -> Void)?
+    var onRefine: (() -> Void)?
+
+    @State private var isHovered = false
 
     private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -1746,6 +1873,7 @@ private struct TranscriptRowView: View, Equatable {
             && lhs.isPrimaryTrack == rhs.isPrimaryTrack
             && lhs.enableContextRefiner == rhs.enableContextRefiner
             && lhs.enableSmoothStreaming == rhs.enableSmoothStreaming
+            && lhs.isRefining == rhs.isRefining
             && lhs.isTransparent == rhs.isTransparent
             && lhs.lang == rhs.lang
     }
@@ -1793,10 +1921,46 @@ private struct TranscriptRowView: View, Equatable {
                     onRevealProgress: onRevealProgress
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isPrimaryTrack && entry.isFinal, let onRefine {
+                    Button {
+                        onRefine()
+                    } label: {
+                        Group {
+                            if isRefining {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.75)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(isHovered ? StudioTheme.accentTealBright : StudioTheme.inkMuted.opacity(0.8))
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(StudioTheme.controlFillSolid.opacity(isHovered || isRefining ? 0.95 : 0.55))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .stroke(
+                                    (isHovered || isRefining) ? StudioTheme.accentTealBright.opacity(0.45) : StudioTheme.hairline,
+                                    lineWidth: 1
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRefining)
+                    .opacity((isHovered || isRefining) ? 1.0 : 0.42)
+                    .help(lang.text("Dịch chuẩn lại câu này theo ngữ cảnh cuộc họp", "Re-translate this line with full meeting context"))
+                    .accessibilityLabel(lang.text("Dịch chuẩn lại câu này theo ngữ cảnh cuộc họp", "Re-translate this line with full meeting context"))
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(isLiveStreaming ? StudioTheme.accentEmerald.opacity(0.07) : Color.clear)
+            .onHover { isHovered = $0 }
             .overlay(alignment: .leading) {
                 if isLiveStreaming {
                     Rectangle()

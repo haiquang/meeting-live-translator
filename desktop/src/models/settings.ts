@@ -60,7 +60,7 @@ export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
     miniShowEnglish: true,
     miniOpacity: 0.92,
     fullModeOpacity: 1.0,
-    enableContextRefiner: true,
+    enableContextRefiner: false,
     enableLiveTranslation: true,
     enableAutoSave: true,
     autoSaveDirectoryPath: defaultSaveDir,

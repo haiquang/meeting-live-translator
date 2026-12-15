@@ -352,14 +352,23 @@ struct SettingsView: View {
                 }
                 .disabled(!settings.enableLiveTranslation)
 
-                Toggle(
-                    t("Chuẩn hóa bản dịch theo ngữ cảnh (Dịch 2 nhịp - Free Tier)", "Context-Aware Translation Refiner (2-pass - Free Tier)"),
-                    isOn: $settings.enableContextRefiner
-                )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(!settings.enableLiveTranslation)
-                .help(t("Hiện bản dịch nháp tức thời (<2s), rồi tự động dịch chuẩn lại theo ngữ cảnh cuộc họp ngay khi hết câu.", "Shows instant draft translation (<2s), then refines with meeting context once a sentence finishes."))
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        t("Chuẩn hóa bản dịch theo ngữ cảnh (Dịch 2 nhịp - Free Tier)", "Context-Aware Translation Refiner (2-pass - Free Tier)"),
+                        isOn: $settings.enableContextRefiner
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!settings.enableLiveTranslation)
+                    .help(t("Hiện bản dịch nháp tức thời (<2s), rồi tự động dịch chuẩn lại theo ngữ cảnh cuộc họp ngay khi hết câu.", "Shows instant draft translation (<2s), then refines with meeting context once a sentence finishes."))
+
+                    Text(t(
+                        "Mặc định tắt để tránh chữ nhảy/viết lại khi đang đọc. Bạn vẫn có thể bấm nút ✨ trên từng dòng để dịch chuẩn theo yêu cầu.",
+                        "Off by default to avoid distracting rewrites while reading. You can still click ✨ on any line to refine it on demand."
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.inkSecondary)
+                }
             }
 
             hairlineDivider

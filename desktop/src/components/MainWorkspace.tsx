@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  BookText,
   CheckCircle2,
   Copy,
   FileDown,
   Filter,
   Languages,
+  Loader2,
   MessageSquarePlus,
   Send,
   Sparkles,
@@ -34,6 +36,7 @@ interface Props {
   t: (vi: string, en: string) => string;
   targetLanguageCode: string;
   translationDomainID: string;
+  glossaryContext: string;
   enableLiveTranslation: boolean;
   filterOffTopicChatter: boolean;
   enableSmoothStreaming: boolean;
@@ -44,11 +47,14 @@ interface Props {
   stageSummaries: StageSummary[];
   questionMessages: QuestionChatMessage[];
   isGeneratingQuestion: boolean;
+  refiningVIEntryIDs: string[];
   translateState: ConnectionState;
   summaryState: ConnectionState;
   refinerState: ConnectionState;
   onChangeTargetLanguage: (code: string) => void;
   onChangeDomain: (domainID: string) => void;
+  onApplyGlossaryContext: (glossary: string) => void;
+  onRefineTranslationRow: (viEntryID: string) => void;
   onToggleLiveTranslation: (enabled: boolean) => void;
   onToggleFilterOffTopic: (enabled: boolean) => void;
   onToggleSmoothStreaming: (enabled: boolean) => void;
@@ -140,11 +146,25 @@ interface TranscriptRowItemProps {
   badgeLabel?: string;
   showRefinedBadge: boolean;
   enableSmoothStreaming: boolean;
+  canRefine?: boolean;
+  isRefining?: boolean;
+  refineTooltip?: string;
+  onRefine?: (id: string) => void;
   onRevealProgress?: () => void;
 }
 
 const TranscriptRowItem: React.FC<TranscriptRowItemProps> = React.memo(
-  ({ entry, badgeLabel, showRefinedBadge, enableSmoothStreaming, onRevealProgress }) => (
+  ({
+    entry,
+    badgeLabel,
+    showRefinedBadge,
+    enableSmoothStreaming,
+    canRefine = false,
+    isRefining = false,
+    refineTooltip,
+    onRefine,
+    onRevealProgress,
+  }) => (
     <div className={`transcript-row ${!entry.isFinal ? 'transcript-row-draft' : ''}`}>
       <div className="transcript-meta">
         <span>{formatClockHMS(entry.timestampMs)}</span>
@@ -153,6 +173,18 @@ const TranscriptRowItem: React.FC<TranscriptRowItemProps> = React.memo(
         )}
         {!entry.isFinal && badgeLabel && (
           <span className="pill-badge pill-badge-accent">{badgeLabel}</span>
+        )}
+        {canRefine && entry.isFinal && onRefine && (
+          <button
+            type="button"
+            className={`row-refine-btn ${isRefining ? 'refining' : ''}`}
+            disabled={isRefining}
+            onClick={() => onRefine(entry.id)}
+            title={refineTooltip}
+            aria-label={refineTooltip}
+          >
+            {isRefining ? <Loader2 size={11} className="spin" /> : <Sparkles size={11} />}
+          </button>
         )}
       </div>
       <div>
@@ -170,11 +202,101 @@ const TranscriptRowItem: React.FC<TranscriptRowItemProps> = React.memo(
 );
 TranscriptRowItem.displayName = 'TranscriptRowItem';
 
+interface QuickContextPopoverProps {
+  glossaryContext: string;
+  t: (vi: string, en: string) => string;
+  onApply: (glossary: string) => void;
+}
+
+const QuickContextPopover: React.FC<QuickContextPopoverProps> = ({
+  glossaryContext,
+  t,
+  onApply,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(glossaryContext);
+  const hasContext = glossaryContext.trim().length > 0;
+
+  return (
+    <div className="popover-anchor">
+      <button
+        type="button"
+        className={`ctrl-btn ${hasContext ? 'ctrl-btn-active' : ''}`}
+        style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
+        onClick={() => {
+          setDraft(glossaryContext);
+          setOpen((v) => !v);
+        }}
+        title={t(
+          'Nhập nhanh từ khóa, tên người, hệ thống để dịch live chuẩn ngay từ lượt đầu',
+          'Quickly add names, projects, or terms for accurate first-pass live translation'
+        )}
+      >
+        <BookText size={12} />
+        <span>{t('Ngữ cảnh', 'Context')}</span>
+        {hasContext && <span className="quick-context-dot" />}
+      </button>
+
+      {open && (
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={() => setOpen(false)} />
+          <div className="quick-context-popover">
+            <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+              {t('Ngữ cảnh & Từ khóa cuộc họp', 'Meeting Context & Keywords')}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+              {t(
+                'Nhập tên người, dự án, thuật ngữ để dịch live chuẩn ngay từ lượt đầu.',
+                'Add names, projects, or terms so live translation gets them right on the first pass.'
+              )}
+            </div>
+            <textarea
+              autoFocus
+              className="field-textarea"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t(
+                'VD: Họp EUDR với Fabien, Isabelle; hệ thống Upchain, pre-prod 2, test tenant',
+                'e.g. EUDR meeting with Fabien, Isabelle; Upchain, pre-prod 2, test tenant'
+              )}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="ctrl-btn"
+                disabled={!draft.trim() && !glossaryContext.trim()}
+                onClick={() => {
+                  setDraft('');
+                  onApply('');
+                  setOpen(false);
+                }}
+              >
+                {t('Xóa', 'Clear')}
+              </button>
+              <button
+                type="button"
+                className="ctrl-btn ctrl-btn-primary"
+                onClick={() => {
+                  onApply(draft);
+                  setOpen(false);
+                }}
+              >
+                {t('Áp dụng ngay', 'Apply now')}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 export const MainWorkspace: React.FC<Props> = React.memo(({
   uiLanguage,
   t,
   targetLanguageCode,
   translationDomainID,
+  glossaryContext,
   enableLiveTranslation,
   filterOffTopicChatter,
   enableSmoothStreaming,
@@ -185,11 +307,14 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   stageSummaries,
   questionMessages,
   isGeneratingQuestion,
+  refiningVIEntryIDs,
   translateState,
   summaryState,
   refinerState,
   onChangeTargetLanguage,
   onChangeDomain,
+  onApplyGlossaryContext,
+  onRefineTranslationRow,
   onToggleLiveTranslation,
   onToggleFilterOffTopic,
   onToggleSmoothStreaming,
@@ -604,6 +729,12 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
                   onSelect={onChangeDomain}
                 />
 
+                <QuickContextPopover
+                  glossaryContext={glossaryContext}
+                  t={t}
+                  onApply={onApplyGlossaryContext}
+                />
+
                 <select
                   className="ctrl-select"
                   style={{ height: 26, maxWidth: 140 }}
@@ -663,6 +794,13 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
                       badgeLabel={targetLangDisplay}
                       showRefinedBadge={true}
                       enableSmoothStreaming={enableSmoothStreaming}
+                      canRefine={true}
+                      isRefining={refiningVIEntryIDs.includes(entry.id)}
+                      refineTooltip={t(
+                        'Dịch chuẩn lại câu này theo ngữ cảnh cuộc họp',
+                        'Re-translate this line with full meeting context'
+                      )}
+                      onRefine={onRefineTranslationRow}
                       onRevealProgress={!entry.isFinal ? viScroll.nudgeToBottom : undefined}
                     />
                   ))

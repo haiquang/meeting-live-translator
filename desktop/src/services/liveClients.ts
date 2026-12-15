@@ -76,6 +76,7 @@ export class LiveTranslateClient {
   private readonly hardRotationMs: number;
   private readonly maxBufferedBytes: number;
   private readonly maxConsecutiveDroppedChunks = 25;
+  private readonly initialContextWarmupMs = 90_000;
   private sessionOpenedAtMs: number | null = null;
   private consecutiveDroppedChunks = 0;
 
@@ -84,6 +85,9 @@ export class LiveTranslateClient {
   private targetLanguageCode = 'vi';
   private translationDomainID = DEFAULT_TRANSLATION_DOMAIN_ID;
   private glossary = '';
+  private dynamicContext = '';
+  private hasAppliedInitialDynamicContext = false;
+  private pendingContextRotation = false;
   private enableTranslationOutput = true;
 
   constructor(options?: {
@@ -91,8 +95,8 @@ export class LiveTranslateClient {
     hardRotationMs?: number;
     maxBufferedBytes?: number;
   }) {
-    this.softRotationMs = Math.max(30_000, options?.softRotationMs ?? 480_000);
-    this.hardRotationMs = Math.max(this.softRotationMs + 15_000, options?.hardRotationMs ?? 570_000);
+    this.softRotationMs = Math.max(30_000, options?.softRotationMs ?? 360_000);
+    this.hardRotationMs = Math.max(this.softRotationMs + 15_000, options?.hardRotationMs ?? 450_000);
     this.maxBufferedBytes = Math.max(1024, options?.maxBufferedBytes ?? 64 * 1024);
   }
 
@@ -107,12 +111,16 @@ export class LiveTranslateClient {
     translationDomainID?: string;
     glossary: string;
     enableTranslationOutput?: boolean;
+    dynamicContext?: string;
   }): void {
     this.apiKey = params.apiKey;
     this.model = params.model;
     this.targetLanguageCode = params.targetLanguageCode;
     this.translationDomainID = params.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
     this.glossary = params.glossary;
+    this.dynamicContext = (params.dynamicContext ?? '').trim();
+    this.hasAppliedInitialDynamicContext = this.dynamicContext.length > 0;
+    this.pendingContextRotation = false;
     this.enableTranslationOutput = params.enableTranslationOutput ?? true;
     this.shouldReconnect = true;
     this.useContextWindowCompression = true;
@@ -121,6 +129,21 @@ export class LiveTranslateClient {
     this.consecutiveDroppedChunks = 0;
     this.audioBuffer.clear();
     this.openSocket();
+  }
+
+  updateDynamicContext(context: string): void {
+    const trimmed = context.trim();
+    this.dynamicContext = trimmed;
+    if (trimmed.length > 0 && !this.hasAppliedInitialDynamicContext) {
+      this.pendingContextRotation = true;
+    }
+  }
+
+  updateGlossary(newGlossary: string, applyImmediately = true): void {
+    this.glossary = newGlossary;
+    if (applyImmediately && this.shouldReconnect && this.isSetupComplete) {
+      this.rotateSession();
+    }
   }
 
   disconnect(): void {
@@ -179,6 +202,14 @@ export class LiveTranslateClient {
   private shouldRotateSession(atTurnComplete: boolean): boolean {
     if (!this.isSetupComplete || this.sessionOpenedAtMs === null) return false;
     const ageMs = Date.now() - this.sessionOpenedAtMs;
+    if (
+      atTurnComplete &&
+      this.pendingContextRotation &&
+      this.dynamicContext.length > 0 &&
+      ageMs >= this.initialContextWarmupMs
+    ) {
+      return true;
+    }
     return ageMs >= (atTurnComplete ? this.softRotationMs : this.hardRotationMs);
   }
 
@@ -187,6 +218,10 @@ export class LiveTranslateClient {
     this.clearReconnectTimer();
     this.retryAttempt = 0;
     this.consecutiveDroppedChunks = 0;
+    this.pendingContextRotation = false;
+    if (this.dynamicContext.length > 0) {
+      this.hasAppliedInitialDynamicContext = true;
+    }
     this.sessionOpenedAtMs = null;
     this.closeSocket();
     this.onStateChange?.({ kind: 'reconnecting' });
@@ -239,7 +274,12 @@ export class LiveTranslateClient {
           glossary: this.glossary,
           enableTranslationOutput: this.enableTranslationOutput,
           enableContextWindowCompression: this.useContextWindowCompression,
+          dynamicContext: this.dynamicContext,
         });
+        if (this.dynamicContext.length > 0) {
+          this.hasAppliedInitialDynamicContext = true;
+          this.pendingContextRotation = false;
+        }
         socket.send(setup);
       } catch (err) {
         this.handleFailure(err instanceof Error ? err.message : 'Setup send error');
@@ -720,6 +760,7 @@ export interface RefineTranslationRequest {
 export class LiveTranslationRefinerClient {
   onStateChange?: (state: ConnectionState) => void;
   onRefinedTranslation?: (viEntryID: string, refinedText: string) => void;
+  onRefineFailed?: (viEntryID: string) => void;
 
   private ws: WebSocket | null = null;
   private isSetupComplete = false;
@@ -760,6 +801,10 @@ export class LiveTranslationRefinerClient {
   }
 
   disconnect(): void {
+    const failedIDs: string[] = [];
+    if (this.activeRequest) failedIDs.push(this.activeRequest.viEntryID);
+    for (const q of this.pendingQueue) failedIDs.push(q.viEntryID);
+
     this.shouldStayConnected = false;
     this.clearTimeoutTimer();
     this.pendingQueue = [];
@@ -767,6 +812,9 @@ export class LiveTranslationRefinerClient {
     this.currentBuffer = '';
     this.closeSocket();
     this.onStateChange?.({ kind: 'disconnected' });
+    for (const id of failedIDs) {
+      this.onRefineFailed?.(id);
+    }
   }
 
   resetTransport(): void {
@@ -787,11 +835,52 @@ export class LiveTranslationRefinerClient {
 
   enqueue(req: RefineTranslationRequest): void {
     if (!this.shouldStayConnected) return;
-    this.pendingQueue.push(req);
-    if (this.pendingQueue.length > this.maxQueueDepth) {
-      this.pendingQueue.splice(0, this.pendingQueue.length - this.maxQueueDepth);
+    const existingIdx = this.pendingQueue.findIndex((q) => q.viEntryID === req.viEntryID);
+    if (existingIdx >= 0) {
+      this.pendingQueue[existingIdx] = req;
+    } else {
+      this.pendingQueue.push(req);
+      if (this.pendingQueue.length > this.maxQueueDepth) {
+        const dropped = this.pendingQueue.splice(0, this.pendingQueue.length - this.maxQueueDepth);
+        for (const item of dropped) {
+          this.onRefineFailed?.(item.viEntryID);
+        }
+      }
     }
     this.processNextIfIdle();
+  }
+
+  enqueueOnDemand(
+    config: {
+      apiKey: string;
+      model: string;
+      targetLanguageCode?: string;
+      translationDomainID?: string;
+      glossary: string;
+    },
+    req: RefineTranslationRequest
+  ): void {
+    const nextLang = config.targetLanguageCode ?? 'vi';
+    const nextDomain = config.translationDomainID ?? DEFAULT_TRANSLATION_DOMAIN_ID;
+    const configChanged =
+      this.apiKey !== config.apiKey ||
+      this.model !== config.model ||
+      this.targetLanguageCode !== nextLang ||
+      this.translationDomainID !== nextDomain ||
+      this.glossary !== config.glossary;
+
+    this.apiKey = config.apiKey;
+    this.model = config.model;
+    this.targetLanguageCode = nextLang;
+    this.translationDomainID = nextDomain;
+    this.glossary = config.glossary;
+    this.shouldStayConnected = true;
+    this.retryAttempt = 0;
+
+    if (configChanged && this.ws && !this.activeRequest) {
+      this.closeSocket();
+    }
+    this.enqueue(req);
   }
 
   private clearTimeoutTimer(): void {
@@ -930,7 +1019,13 @@ export class LiveTranslationRefinerClient {
     this.currentBuffer = '';
     this.closeSocket();
     if (!this.shouldStayConnected || this.pendingQueue.length === 0) return;
-    if (this.retryAttempt >= this.maxRetries) return;
+    if (this.retryAttempt >= this.maxRetries) {
+      const dropped = this.pendingQueue.splice(0);
+      for (const item of dropped) {
+        this.onRefineFailed?.(item.viEntryID);
+      }
+      return;
+    }
     this.retryAttempt += 1;
     setTimeout(() => {
       if (this.shouldStayConnected && this.pendingQueue.length > 0) {
@@ -967,8 +1062,12 @@ export class LiveTranslationRefinerClient {
 
     this.clearTimeoutTimer();
     this.timeoutId = setTimeout(() => {
+      const timedOutID = this.activeRequest?.viEntryID;
       this.activeRequest = null;
       this.currentBuffer = '';
+      if (timedOutID) {
+        this.onRefineFailed?.(timedOutID);
+      }
       this.processNextIfIdle();
     }, 18_000);
 

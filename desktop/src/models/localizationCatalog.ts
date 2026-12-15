@@ -2856,6 +2856,78 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "es": "Activado: aparición fluida adaptativa · Desactivado: visualización clásica por bloques",
     "de": "Ein: sanfte adaptive Einblendung · Aus: klassische Stapelanzeige"
   },
+  "Context": {
+    "zh": "语境",
+    "ja": "文脈",
+    "ko": "맥락",
+    "fr": "Contexte",
+    "es": "Contexto",
+    "de": "Kontext"
+  },
+  "Quickly add names, projects, or terms for accurate first-pass live translation": {
+    "zh": "快速添加人名、项目与专业术语，让实时首轮翻译即刻准确",
+    "ja": "人名・プロジェクト・専門用語を素早く追加し、初回リアルタイム翻訳の精度を向上",
+    "ko": "인명, 프로젝트, 전문 용어를 빠르게 추가해 첫 실시간 번역부터 정확도 향상",
+    "fr": "Ajoutez rapidement noms, projets ou termes pour une traduction en direct précise dès le premier passage",
+    "es": "Añade nombres, proyectos o términos para mejorar la traducción en vivo desde el primer momento",
+    "de": "Namen, Projekte oder Fachbegriffe schnell hinzufügen für präzise Echtzeit-Übersetzung im ersten Durchgang"
+  },
+  "Meeting Context & Keywords": {
+    "zh": "会议语境与关键词",
+    "ja": "会議の文脈・キーワード",
+    "ko": "회의 맥락 및 키워드",
+    "fr": "Contexte et mots-clés de la réunion",
+    "es": "Contexto y palabras clave de la reunión",
+    "de": "Meeting-Kontext & Schlüsselwörter"
+  },
+  "Add names, projects, or terms so live translation gets them right on the first pass.": {
+    "zh": "输入人名、项目名称或术语，实时翻译即可从首轮开始准确识别。",
+    "ja": "人名・プロジェクト名・専門用語を入力すると、リアルタイム翻訳の初回精度が向上します。",
+    "ko": "참석자 이름, 프로젝트, 용어를 입력하면 실시간 번역이 첫 패스부터 정확히 번역합니다.",
+    "fr": "Ajoutez noms, projets ou termes pour que la traduction en direct soit exacte dès le premier jet.",
+    "es": "Introduce nombres, proyectos o términos para que la traducción en vivo acierte desde el primer instante.",
+    "de": "Namen, Projekte oder Fachbegriffe angeben, damit die Live-Übersetzung sofort präzise trifft."
+  },
+  "e.g. EUDR meeting with Fabien, Isabelle; Upchain, pre-prod 2, test tenant": {
+    "zh": "例如：EUDR 项目会议，参会 Fabien、Isabelle；系统 Upchain、pre-prod 2、test tenant",
+    "ja": "例：EUDR会議（Fabien、Isabelle参加）、Upchain、pre-prod 2、test tenant",
+    "ko": "예: EUDR 회의 (Fabien, Isabelle 참석); Upchain, pre-prod 2, test tenant",
+    "fr": "ex. Réunion EUDR avec Fabien, Isabelle ; Upchain, pre-prod 2, test tenant",
+    "es": "p. ej. Reunión EUDR con Fabien, Isabelle; Upchain, pre-prod 2, test tenant",
+    "de": "z. B. EUDR-Meeting mit Fabien, Isabelle; Upchain, pre-prod 2, test tenant"
+  },
+  "Apply now": {
+    "zh": "立即应用",
+    "ja": "今すぐ適用",
+    "ko": "지금 적용",
+    "fr": "Appliquer",
+    "es": "Aplicar ahora",
+    "de": "Jetzt anwenden"
+  },
+  "Re-translate this line with full meeting context": {
+    "zh": "结合完整会议语境重新精译这一句",
+    "ja": "会議全体の文脈を踏まえてこの行を再翻訳",
+    "ko": "전체 회의 맥락으로 이 문장을 다시 번역",
+    "fr": "Retraduire cette phrase avec le contexte complet de la réunion",
+    "es": "Volver a traducir esta línea con el contexto completo de la reunión",
+    "de": "Diese Zeile mit vollem Meeting-Kontext neu übersetzen"
+  },
+  "Off by default to avoid distracting rewrites while reading. You can still click ✨ on any line to refine it on demand.": {
+    "zh": "默认关闭以避免阅读时文字跳动改写。您仍可随时点击任意行上的 ✨ 按钮按需精译。",
+    "ja": "閲覧中の文字書き換えによる煩雑さを防ぐためデフォルトでオフです。各行の ✨ ボタンからいつでも手動精訳できます。",
+    "ko": "읽는 도중 문장이 바뀌어 산만해지지 않도록 기본값은 꺼짐입니다. 필요할 때 각 줄의 ✨ 버튼으로 언제든 다시 번역할 수 있습니다.",
+    "fr": "Désactivé par défaut pour éviter les réécritures distrayantes en cours de lecture. Vous pouvez toujours cliquer sur ✨ sur n'importe quelle ligne.",
+    "es": "Desactivado por defecto para evitar reescrituras que distraigan al leer. Aún puedes pulsar ✨ en cualquier línea bajo demanda.",
+    "de": "Standardmäßig deaktiviert, um störende Textänderungen beim Lesen zu vermeiden. Über ✨ an jeder Zeile jederzeit manuell verfeinern."
+  },
+  "Please enter your Gemini API Key in Settings before refining.": {
+    "zh": "请先在设置中输入 Gemini API Key，然后再进行上下文精译。",
+    "ja": "再翻訳する前に、設定で Gemini API Key を入力してください。",
+    "ko": "다시 번역하기 전에 설정에서 Gemini API Key를 먼저 입력해 주세요.",
+    "fr": "Veuillez saisir votre clé API Gemini dans les paramètres avant de retraduire.",
+    "es": "Introduce tu clave API de Gemini en Ajustes antes de volver a traducir.",
+    "de": "Bitte gib vor dem Verfeinern deinen Gemini-API-Schlüssel in den Einstellungen ein."
+  },
   "Latest": {
     "zh": "最新",
     "ja": "最新",

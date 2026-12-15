@@ -90,6 +90,7 @@ describe('geminiProtocol', () => {
         translationDomainID: 'software_it',
         glossary: 'OKR = Mục tiêu & Kết quả',
         enableTranslationOutput: true,
+        dynamicContext: '- Discussing Upchain pre-prod 2 migration with Fabien.',
       })
     );
     const instrOn = withTranslation.setup.systemInstruction.parts[0].text as string;
@@ -97,6 +98,8 @@ describe('geminiProtocol', () => {
     expect(withTranslation.setup.contextWindowCompression).toEqual({ slidingWindow: {} });
     expect(instrOn).toContain('Software Engineering');
     expect(instrOn).toContain('OKR = Mục tiêu & Kết quả');
+    expect(instrOn).toContain('Ongoing meeting context');
+    expect(instrOn).toContain('Upchain pre-prod 2');
 
     const transcriptOnly = JSON.parse(
       buildTranslateSetupJSON({
@@ -736,6 +739,111 @@ describe('LiveSummaryClient, Refiner & QuestionCoach AUDIO modality fallback', (
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
     }
   });
+
+  it('LiveTranslateClient carries dynamicContext across glossary rotations and Refiner enqueueOnDemand works standalone', async () => {
+    class ContextMockWebSocket {
+      static instances: ContextMockWebSocket[] = [];
+      static OPEN = 1;
+      readyState = 1;
+      bufferedAmount = 0;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+
+      constructor(_url: string) {
+        ContextMockWebSocket.instances.push(this);
+        queueMicrotask(() => {
+          this.onopen?.();
+        });
+      }
+
+      send(data: string): void {
+        this.sent.push(data);
+        const parsed = JSON.parse(data) as { setup?: unknown; clientContent?: unknown };
+        if (parsed.setup) {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+          });
+        } else if (parsed.clientContent) {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                serverContent: {
+                  modelTurn: { parts: [{ text: 'Bản dịch đã chuẩn hóa theo Upchain pre-prod 2' }] },
+                  turnComplete: true,
+                },
+              }),
+            });
+          });
+        }
+      }
+
+      close(_code?: number): void {
+        this.readyState = 3;
+      }
+    }
+
+    const origWS = globalThis.WebSocket;
+    ContextMockWebSocket.instances = [];
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = ContextMockWebSocket;
+    try {
+      const translate = new LiveTranslateClient();
+      await new Promise<void>((resolve) => {
+        translate.onStateChange = (s) => {
+          if (s.kind === 'connected') resolve();
+        };
+        translate.connect({
+          apiKey: 'test-key',
+          model: 'models/gemini-4-live-translate',
+          targetLanguageCode: 'vi',
+          glossary: 'Upchain',
+        });
+      });
+
+      translate.updateDynamicContext('- Reviewing EUDR test tenant access.');
+      await new Promise<void>((resolve) => {
+        translate.onStateChange = (s) => {
+          if (s.kind === 'connected') resolve();
+        };
+        translate.updateGlossary('Upchain, pre-prod 2, Fabien', true);
+      });
+
+      expect(ContextMockWebSocket.instances).toHaveLength(2);
+      const rotatedSetup = JSON.parse(ContextMockWebSocket.instances[1].sent[0]);
+      const rotatedPrompt = rotatedSetup.setup.systemInstruction.parts[0].text as string;
+      expect(rotatedPrompt).toContain('Upchain, pre-prod 2, Fabien');
+      expect(rotatedPrompt).toContain('Ongoing meeting context');
+      expect(rotatedPrompt).toContain('EUDR test tenant access');
+      translate.disconnect();
+
+      const refiner = new LiveTranslationRefinerClient();
+      const refined = await new Promise<{ id: string; text: string }>((resolve) => {
+        refiner.onRefinedTranslation = (id, text) => resolve({ id, text });
+        refiner.enqueueOnDemand(
+          {
+            apiKey: 'test-key',
+            model: 'models/gemini-4-live',
+            targetLanguageCode: 'vi',
+            glossary: 'Upchain',
+          },
+          {
+            viEntryID: 'vi-on-demand',
+            sentence: 'Use pre-prod 2 in Upchain.',
+            draftTranslation: 'Dùng pre-prod 2 ở option.',
+            recentOriginal: [],
+            summaryBullets: ['Upchain test setup'],
+          }
+        );
+      });
+      expect(refined.id).toBe('vi-on-demand');
+      expect(refined.text).toContain('Upchain pre-prod 2');
+      refiner.disconnect();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
+  });
 });
 
 describe('SmoothText Pacer, TelemetryStore & Settings', () => {
@@ -889,10 +997,11 @@ describe('SmoothText Pacer, TelemetryStore & Settings', () => {
     }
   });
 
-  it('defaults enableSmoothStreaming to true and filterOffTopicChatter to false', () => {
+  it('defaults enableSmoothStreaming to true, filterOffTopicChatter to false, and enableContextRefiner to false', () => {
     const defaults = createDefaultSettings();
     expect(defaults.enableSmoothStreaming).toBe(true);
     expect(defaults.filterOffTopicChatter).toBe(false);
+    expect(defaults.enableContextRefiner).toBe(false);
   });
 
   it('detects [SKIP] sentinels and gates off-topic noise filtering behind filterOffTopicChatter', () => {

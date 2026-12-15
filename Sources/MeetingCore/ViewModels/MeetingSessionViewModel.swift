@@ -77,6 +77,7 @@ public final class MeetingSessionViewModel: ObservableObject {
     @Published public var googleDriveSyncNotice: String? = nil
     @Published public var googleDriveSyncError: String? = nil
     @Published public var lastGoogleDriveFolderURL: URL? = nil
+    @Published public var refiningVIEntryIDs: Set<UUID> = []
     @Published public var errorBanner: String?
 
     public let settings: AppSettings
@@ -267,6 +268,7 @@ public final class MeetingSessionViewModel: ObservableObject {
 
                 self.lastSummaryUpdatedAt = Date()
                 self.hasUnsavedChanges = true
+                self.translateClient.updateDynamicContext(self.buildLiveDynamicContext())
                 self.triggerAutoSaveIfNeeded()
                 self.maybeCompressStageIfNeeded()
             }
@@ -309,6 +311,7 @@ public final class MeetingSessionViewModel: ObservableObject {
                 }
                 self.pendingStageRange = nil
                 self.isCompressingStage = false
+                self.translateClient.updateDynamicContext(self.buildLiveDynamicContext())
                 self.triggerAutoSaveIfNeeded()
             }
         }
@@ -329,14 +332,22 @@ public final class MeetingSessionViewModel: ObservableObject {
 
         refinerClient.onRefinedTranslation = { [weak self] viEntryID, refinedText in
             Task { @MainActor in
-                guard let self,
-                      let idx = self.viEntries.firstIndex(where: { $0.id == viEntryID }) else {
+                guard let self else { return }
+                self.refiningVIEntryIDs.remove(viEntryID)
+                guard let idx = self.viEntries.firstIndex(where: { $0.id == viEntryID }) else {
                     return
                 }
                 self.viEntries[idx].text = refinedText
                 self.viEntries[idx].isFinal = true
                 self.viEntries[idx].isRefined = true
                 self.hasUnsavedChanges = true
+                self.triggerAutoSaveIfNeeded()
+            }
+        }
+
+        refinerClient.onRefineFailed = { [weak self] viEntryID in
+            Task { @MainActor in
+                self?.refiningVIEntryIDs.remove(viEntryID)
             }
         }
 
@@ -402,7 +413,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                     targetLanguageCode: newLanguageCode,
                     translationDomainID: self.settings.translationDomainID,
                     glossary: self.settings.glossaryContext,
-                    enableTranslationOutput: self.settings.enableLiveTranslation
+                    enableTranslationOutput: self.settings.enableLiveTranslation,
+                    dynamicContext: self.buildLiveDynamicContext()
                 )
 
                 self.summaryClient.disconnect()
@@ -442,7 +454,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                     targetLanguageCode: self.settings.targetLanguageCode,
                     translationDomainID: newDomainID,
                     glossary: self.settings.glossaryContext,
-                    enableTranslationOutput: self.settings.enableLiveTranslation
+                    enableTranslationOutput: self.settings.enableLiveTranslation,
+                    dynamicContext: self.buildLiveDynamicContext()
                 )
 
                 self.summaryClient.disconnect()
@@ -497,7 +510,8 @@ public final class MeetingSessionViewModel: ObservableObject {
                             targetLanguageCode: self.settings.targetLanguageCode,
                             translationDomainID: self.settings.translationDomainID,
                             glossary: self.settings.glossaryContext,
-                            enableTranslationOutput: true
+                            enableTranslationOutput: true,
+                            dynamicContext: self.buildLiveDynamicContext()
                         )
                     }
                     if self.settings.enableContextRefiner {
@@ -658,7 +672,8 @@ public final class MeetingSessionViewModel: ObservableObject {
             targetLanguageCode: settings.targetLanguageCode,
             translationDomainID: settings.translationDomainID,
             glossary: settings.glossaryContext,
-            enableTranslationOutput: settings.enableLiveTranslation
+            enableTranslationOutput: settings.enableLiveTranslation,
+            dynamicContext: buildLiveDynamicContext()
         )
 
         summaryClient.connect(
@@ -792,7 +807,8 @@ public final class MeetingSessionViewModel: ObservableObject {
             targetLanguageCode: settings.targetLanguageCode,
             translationDomainID: settings.translationDomainID,
             glossary: settings.glossaryContext,
-            enableTranslationOutput: settings.enableLiveTranslation
+            enableTranslationOutput: settings.enableLiveTranslation,
+            dynamicContext: buildLiveDynamicContext()
         )
 
         summaryClient.connect(
@@ -1073,6 +1089,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         sessionEndedAt = nil
         activeMinutesMetadata = nil
         refinedENEntryIDs.removeAll()
+        refiningVIEntryIDs.removeAll()
         lastSummarizedENCount = 0
         lastSummarizedTailText = ""
         compressedSummaryNoteCount = 0
@@ -2193,6 +2210,148 @@ public final class MeetingSessionViewModel: ObservableObject {
                 draftVI: draftVI,
                 recentEN: recentEN,
                 summaryBullets: recentSummaryBullets
+            )
+        )
+    }
+
+    public func buildLiveDynamicContext() -> String {
+        var lines: [String] = []
+        let stageBullets = stageSummaries
+            .suffix(2)
+            .flatMap { $0.bullets }
+            .prefix(4)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for b in stageBullets {
+            lines.append("- \(String(b.prefix(160)))")
+        }
+
+        let noteBullets = summaryNotes
+            .filter { $0.isFinal }
+            .suffix(3)
+            .flatMap { $0.bullets }
+            .prefix(6)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for b in noteBullets {
+            lines.append("- \(String(b.prefix(160)))")
+        }
+
+        let recentENLines = enEntries
+            .filter { $0.isFinal }
+            .suffix(3)
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !recentENLines.isEmpty {
+            lines.append("Recent utterances: " + recentENLines.map { String($0.prefix(160)) }.joined(separator: " | "))
+        }
+
+        let joined = lines.joined(separator: "\n")
+        if joined.count <= 900 {
+            return joined
+        }
+        return String(joined.prefix(900))
+    }
+
+    public func applyGlossaryContext(_ newGlossary: String) {
+        settings.glossaryContext = newGlossary
+        guard isRunning, !isPaused else { return }
+        let key = settings.trimmedAPIKey
+        guard !key.isEmpty else { return }
+
+        translateClient.updateGlossary(newGlossary, applyImmediately: true)
+
+        if !isUpdatingSummary && !isCompressingStage {
+            summaryClient.disconnect()
+            summaryClient.connect(
+                apiKey: key,
+                model: settings.summaryModel,
+                targetLanguageCode: settings.targetLanguageCode,
+                translationDomainID: settings.effectiveSummaryDomainID,
+                glossary: newGlossary,
+                filterOffTopicChatter: settings.filterOffTopicChatter
+            )
+        }
+
+        if settings.enableLiveTranslation && settings.enableContextRefiner {
+            refinerClient.disconnect()
+            refinerClient.connect(
+                apiKey: key,
+                model: settings.summaryModel,
+                targetLanguageCode: settings.targetLanguageCode,
+                translationDomainID: settings.translationDomainID,
+                glossary: newGlossary
+            )
+        }
+    }
+
+    public func refineTranslationEntry(viEntryID: UUID) {
+        let key = settings.trimmedAPIKey
+        guard !key.isEmpty else {
+            errorBanner = settings.appLanguage.text(
+                "Vui lòng nhập Gemini API Key trong Cài đặt trước khi dịch chuẩn lại.",
+                "Please enter your Gemini API Key in Settings before refining."
+            )
+            return
+        }
+        guard !refiningVIEntryIDs.contains(viEntryID),
+              let viIdx = viEntries.firstIndex(where: { $0.id == viEntryID }) else {
+            return
+        }
+        let viEntry = viEntries[viIdx]
+
+        var matchedENIdx: Int?
+        if let linkedID = viEntry.linkedENID {
+            matchedENIdx = enEntries.firstIndex(where: { $0.id == linkedID })
+        }
+        if matchedENIdx == nil {
+            var bestIdx: Int?
+            var bestDelta = Double.greatestFiniteMagnitude
+            for (idx, candidate) in enEntries.enumerated() {
+                let delta = abs(candidate.timestamp.timeIntervalSince(viEntry.timestamp))
+                if delta <= 15.0 && delta < bestDelta {
+                    bestDelta = delta
+                    bestIdx = idx
+                }
+            }
+            matchedENIdx = bestIdx
+        }
+
+        let sourceSentence: String
+        let recentEN: [String]
+        if let enIdx = matchedENIdx {
+            let candidateText = enEntries[enIdx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            sourceSentence = candidateText.isEmpty ? viEntry.text : candidateText
+            let startIdx = max(0, enIdx - 5)
+            recentEN = enEntries[startIdx..<enIdx]
+                .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        } else {
+            sourceSentence = viEntry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            recentEN = enEntries.suffix(5)
+                .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        guard !sourceSentence.isEmpty else { return }
+
+        var summaryBullets: [String] = []
+        summaryBullets.append(contentsOf: stageSummaries.suffix(1).flatMap { $0.bullets }.prefix(2))
+        summaryBullets.append(contentsOf: summaryNotes.filter { $0.isFinal }.suffix(3).flatMap { $0.bullets })
+        summaryBullets = Array(summaryBullets.suffix(6))
+
+        refiningVIEntryIDs.insert(viEntryID)
+        refinerClient.enqueueOnDemand(
+            apiKey: key,
+            model: settings.summaryModel,
+            targetLanguageCode: settings.targetLanguageCode,
+            translationDomainID: settings.translationDomainID,
+            glossary: settings.glossaryContext,
+            request: RefineTranslationRequest(
+                viEntryID: viEntryID,
+                sentence: sourceSentence,
+                draftVI: viEntry.text,
+                recentEN: recentEN,
+                summaryBullets: summaryBullets
             )
         )
     }

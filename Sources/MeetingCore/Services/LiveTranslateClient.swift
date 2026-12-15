@@ -61,11 +61,15 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
     private var targetLanguageCode: String = "vi"
     private var translationDomainID: String = TranslationDomain.defaultID
     private var glossary: String = ""
+    private var dynamicContext: String = ""
+    private var hasAppliedInitialDynamicContext = false
+    private var pendingContextRotation = false
+    private let initialContextWarmupSeconds: TimeInterval = 90
     public private(set) var isTranslationOutputEnabled: Bool = true
 
     public init(
-        softRotationSeconds: TimeInterval = 480,
-        hardRotationSeconds: TimeInterval = 570,
+        softRotationSeconds: TimeInterval = 360,
+        hardRotationSeconds: TimeInterval = 450,
         maxInFlightSends: Int = 6
     ) {
         self.softRotationSeconds = max(30, softRotationSeconds)
@@ -133,7 +137,8 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
         targetLanguageCode: String,
         translationDomainID: String = TranslationDomain.defaultID,
         glossary: String,
-        enableTranslationOutput: Bool = true
+        enableTranslationOutput: Bool = true,
+        dynamicContext: String = ""
     ) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -142,6 +147,9 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
             self.targetLanguageCode = targetLanguageCode
             self.translationDomainID = translationDomainID
             self.glossary = glossary
+            self.dynamicContext = dynamicContext.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.hasAppliedInitialDynamicContext = !self.dynamicContext.isEmpty
+            self.pendingContextRotation = false
             self.isTranslationOutputEnabled = enableTranslationOutput
             self.shouldStayConnected = true
             self.useContextWindowCompression = true
@@ -150,6 +158,27 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
             self.reconnectBuffer.clear()
             self.rebuildSessionLocked()
             self.openConnection(isReconnect: false)
+        }
+    }
+
+    public func updateDynamicContext(_ context: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let trimmed = context.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.dynamicContext = trimmed
+            if !trimmed.isEmpty && !self.hasAppliedInitialDynamicContext {
+                self.pendingContextRotation = true
+            }
+        }
+    }
+
+    public func updateGlossary(_ newGlossary: String, applyImmediately: Bool = true) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.glossary = newGlossary
+            if applyImmediately && self.shouldStayConnected && self.isSetupComplete {
+                self.rotateSessionLocked()
+            }
         }
     }
 
@@ -232,6 +261,9 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
     private func shouldRotateSession(atTurnComplete: Bool) -> Bool {
         guard isSetupComplete, let openedAt = sessionOpenedAt else { return false }
         let age = Date().timeIntervalSince(openedAt)
+        if atTurnComplete && pendingContextRotation && !dynamicContext.isEmpty && age >= initialContextWarmupSeconds {
+            return true
+        }
         return age >= (atTurnComplete ? softRotationSeconds : hardRotationSeconds)
     }
 
@@ -240,6 +272,10 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
         pendingReconnectWorkItem?.cancel()
         pendingReconnectWorkItem = nil
         reconnectAttempt = 0
+        pendingContextRotation = false
+        if !dynamicContext.isEmpty {
+            hasAppliedInitialDynamicContext = true
+        }
         isBufferingForReconnect = true
         rebuildSessionLocked()
         openConnection(isReconnect: true)
@@ -276,8 +312,13 @@ public final class LiveTranslateClient: NSObject, URLSessionWebSocketDelegate, @
                 translationDomainID: translationDomainID,
                 glossary: glossary,
                 enableTranslationOutput: isTranslationOutputEnabled,
-                enableContextWindowCompression: useContextWindowCompression
+                enableContextWindowCompression: useContextWindowCompression,
+                dynamicContext: dynamicContext
             )
+            if !dynamicContext.isEmpty {
+                hasAppliedInitialDynamicContext = true
+                pendingContextRotation = false
+            }
             task.send(.string(setupJSON)) { [weak self] error in
                 guard let self else { return }
                 if let error {

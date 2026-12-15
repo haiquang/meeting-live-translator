@@ -38,6 +38,7 @@ export function buildTranslateSetupJSON(params: {
   glossary: string;
   enableTranslationOutput?: boolean;
   enableContextWindowCompression?: boolean;
+  dynamicContext?: string;
 }): string {
   const resolvedCode = params.targetLanguageCode.trim() || 'vi';
   const targetName = targetPromptName(resolvedCode);
@@ -45,12 +46,16 @@ export function buildTranslateSetupJSON(params: {
 
   let instructionText =
     domain.id === DEFAULT_TRANSLATION_DOMAIN_ID
-      ? `You are a professional ${targetName} simultaneous interpreter for live meetings and conversations.\nTranslate spoken meeting audio accurately into natural, idiomatic ${targetName} by meaning—never literal word-by-word.\nPreserve proper nouns, product names, and widely used acronyms cleanly.`
-      : `You are a specialist ${targetName} simultaneous interpreter in ${domain.englishName}.\nTranslate spoken meeting audio accurately into natural, idiomatic ${targetName} using the proper ${domain.englishName} terminology and register in ${targetName}.\nDomain guidance: ${domain.promptGuidance}`;
+      ? `You are a professional ${targetName} simultaneous interpreter for live meetings and conversations.\nTranslate spoken meeting audio accurately into natural, idiomatic ${targetName} by meaning—never literal word-by-word.\nKeep pronouns, speaker intent, and technical terminology consistent across consecutive sentences, and omit meaningless filler words ("uh", "um", "you know") unless they carry emphasis.\nPreserve proper nouns, people's names, product/environment names, and widely used acronyms accurately, using the meeting context to disambiguate fast or slightly muffled speech.`
+      : `You are a specialist ${targetName} simultaneous interpreter in ${domain.englishName}.\nTranslate spoken meeting audio accurately into natural, idiomatic ${targetName} using the proper ${domain.englishName} terminology and register in ${targetName}.\nKeep pronouns, speaker intent, and technical terms consistent across consecutive sentences, omit meaningless filler words, and preserve proper nouns, product/system names, and acronyms accurately using the meeting context.\nDomain guidance: ${domain.promptGuidance}`;
 
   const cleanGlossary = params.glossary.trim();
   if (cleanGlossary) {
     instructionText += `\n\nMeeting glossary & context (keep these terms accurate):\n${cleanGlossary}`;
+  }
+  const cleanDynamic = (params.dynamicContext ?? '').trim();
+  if (cleanDynamic) {
+    instructionText += `\n\nOngoing meeting context (recent discussion & established terms — stay consistent with this context; do NOT re-translate this context):\n${cleanDynamic}`;
   }
 
   const setup: Record<string, unknown> = {

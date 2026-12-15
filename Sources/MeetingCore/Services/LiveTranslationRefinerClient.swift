@@ -25,6 +25,7 @@ public struct RefineTranslationRequest: Sendable {
 public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     public var onStateChange: ((ConnectionState) -> Void)?
     public var onRefinedTranslation: ((UUID, String) -> Void)?
+    public var onRefineFailed: ((UUID) -> Void)?
 
     private var session: URLSession!
     private let queue = DispatchQueue(label: "com.meetinglivetranslator.ws.refiner")
@@ -130,9 +131,11 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
     public func disconnect() {
         queue.async { [weak self] in
             guard let self else { return }
+            let interruptedID = self.activeRequest?.viEntryID
             self.shouldStayConnected = false
             self.isSetupComplete = false
             self.completedTurnsInSession = 0
+            let queuedIDs = self.pendingQueue.map(\.viEntryID)
             self.pendingQueue.removeAll()
             self.activeRequest = nil
             self.currentBuffer = ""
@@ -142,6 +145,16 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
             self.webSocketTask = nil
             oldTask?.cancel(with: .normalClosure, reason: nil)
             self.emitState(.disconnected)
+            if interruptedID != nil || !queuedIDs.isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    if let interruptedID {
+                        self?.onRefineFailed?(interruptedID)
+                    }
+                    for qid in queuedIDs {
+                        self?.onRefineFailed?(qid)
+                    }
+                }
+            }
         }
     }
 
@@ -155,11 +168,68 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
             } else {
                 self.pendingQueue.append(request)
                 if self.pendingQueue.count > self.maxQueueDepth {
-                    self.pendingQueue.removeFirst(self.pendingQueue.count - self.maxQueueDepth)
+                    let dropCount = self.pendingQueue.count - self.maxQueueDepth
+                    let dropped = Array(self.pendingQueue.prefix(dropCount))
+                    self.pendingQueue.removeFirst(dropCount)
+                    DispatchQueue.main.async { [weak self] in
+                        for item in dropped {
+                            self?.onRefineFailed?(item.viEntryID)
+                        }
+                    }
                 }
             }
 
             if self.webSocketTask != nil && self.isSetupComplete {
+                self.processNextIfIdle()
+            } else {
+                self.openConnectionIfNeeded()
+            }
+        }
+    }
+
+    public func enqueueOnDemand(
+        apiKey: String,
+        model: String,
+        targetLanguageCode: String,
+        translationDomainID: String = TranslationDomain.defaultID,
+        glossary: String,
+        request: RefineTranslationRequest
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let configChanged = self.apiKey != apiKey
+                || self.model != model
+                || self.targetLanguageCode != targetLanguageCode
+                || self.translationDomainID != translationDomainID
+                || self.glossary != glossary
+
+            self.apiKey = apiKey
+            self.model = model
+            self.targetLanguageCode = targetLanguageCode
+            self.translationDomainID = translationDomainID
+            self.glossary = glossary
+            self.shouldStayConnected = true
+            self.retryAttempt = 0
+
+            if let existingIdx = self.pendingQueue.firstIndex(where: { $0.viEntryID == request.viEntryID }) {
+                self.pendingQueue[existingIdx] = request
+            } else {
+                self.pendingQueue.append(request)
+                if self.pendingQueue.count > self.maxQueueDepth {
+                    let dropped = Array(self.pendingQueue.prefix(self.pendingQueue.count - self.maxQueueDepth))
+                    self.pendingQueue.removeFirst(self.pendingQueue.count - self.maxQueueDepth)
+                    DispatchQueue.main.async { [weak self] in
+                        for item in dropped {
+                            self?.onRefineFailed?(item.viEntryID)
+                        }
+                    }
+                }
+            }
+
+            if configChanged && self.webSocketTask != nil && self.activeRequest == nil {
+                self.rebuildSessionLocked()
+                self.openConnectionIfNeeded()
+            } else if self.webSocketTask != nil && self.isSetupComplete {
                 self.processNextIfIdle()
             } else {
                 self.openConnectionIfNeeded()
@@ -278,6 +348,10 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
                 DispatchQueue.main.async {
                     self.onRefinedTranslation?(entryID, partial)
                 }
+            } else {
+                DispatchQueue.main.async {
+                    self.onRefineFailed?(entryID)
+                }
             }
             self.processNextIfIdle()
         }
@@ -379,8 +453,14 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
         case let .error(message):
             timeoutWorkItem?.cancel()
             timeoutWorkItem = nil
+            let failedID = activeRequest?.viEntryID
             activeRequest = nil
             emitState(.error(message))
+            if let failedID {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onRefineFailed?(failedID)
+                }
+            }
 
         case .unknown:
             break
@@ -432,8 +512,17 @@ public final class LiveTranslationRefinerClient: NSObject, URLSessionWebSocketDe
                 self.openConnectionIfNeeded()
             }
         } else {
+            let dropped = pendingQueue
+            pendingQueue.removeAll()
             rebuildSessionLocked()
             emitState(.error(errorMessage))
+            if !dropped.isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    for item in dropped {
+                        self?.onRefineFailed?(item.viEntryID)
+                    }
+                }
+            }
         }
     }
 

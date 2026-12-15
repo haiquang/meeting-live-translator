@@ -59,7 +59,8 @@ public enum GeminiProtocol {
         translationDomainID: String = TranslationDomain.defaultID,
         glossary: String,
         enableTranslationOutput: Bool = true,
-        enableContextWindowCompression: Bool = true
+        enableContextWindowCompression: Bool = true,
+        dynamicContext: String = ""
     ) throws -> String {
         let resolvedCode = targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "vi" : targetLanguageCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetName = TargetLanguage.promptName(for: resolvedCode)
@@ -70,18 +71,24 @@ public enum GeminiProtocol {
             instructionText = """
             You are a professional \(targetName) simultaneous interpreter for live meetings and conversations.
             Translate spoken meeting audio accurately into natural, idiomatic \(targetName) by meaning—never literal word-by-word.
-            Preserve proper nouns, product names, and widely used acronyms cleanly.
+            Keep pronouns, speaker intent, and technical terminology consistent across consecutive sentences, and omit meaningless filler words ("uh", "um", "you know") unless they carry emphasis.
+            Preserve proper nouns, people's names, product/environment names, and widely used acronyms accurately, using the meeting context to disambiguate fast or slightly muffled speech.
             """
         } else {
             instructionText = """
             You are a specialist \(targetName) simultaneous interpreter in \(domain.englishName).
             Translate spoken meeting audio accurately into natural, idiomatic \(targetName) using the proper \(domain.englishName) terminology and register in \(targetName).
+            Keep pronouns, speaker intent, and technical terms consistent across consecutive sentences, omit meaningless filler words, and preserve proper nouns, product/system names, and acronyms accurately using the meeting context.
             Domain guidance: \(domain.promptGuidance)
             """
         }
         let cleanGlossary = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanGlossary.isEmpty {
             instructionText += "\n\nMeeting glossary & context (keep these terms accurate):\n\(cleanGlossary)"
+        }
+        let cleanDynamic = dynamicContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanDynamic.isEmpty {
+            instructionText += "\n\nOngoing meeting context (recent discussion & established terms — stay consistent with this context; do NOT re-translate this context):\n\(cleanDynamic)"
         }
 
         var setup: [String: Any] = [

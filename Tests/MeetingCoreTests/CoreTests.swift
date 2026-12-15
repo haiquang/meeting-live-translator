@@ -7,7 +7,8 @@ final class CoreTests: XCTestCase {
         let jsonString = try GeminiProtocol.buildTranslateSetupJSON(
             model: "gemini-4-live-translate",
             targetLanguageCode: "vi",
-            glossary: "Project Atlas, K8s"
+            glossary: "Project Atlas, K8s",
+            dynamicContext: "- Cutover on Upchain pre-prod 2."
         )
         let data = try XCTUnwrap(jsonString.data(using: .utf8))
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -18,6 +19,13 @@ final class CoreTests: XCTestCase {
         XCTAssertNotNil(setup["outputAudioTranscription"])
         let compression = try XCTUnwrap(setup["contextWindowCompression"] as? [String: Any])
         XCTAssertNotNil(compression["slidingWindow"])
+
+        let sysInst = try XCTUnwrap(setup["systemInstruction"] as? [String: Any])
+        let sysParts = try XCTUnwrap(sysInst["parts"] as? [[String: Any]])
+        let sysText = try XCTUnwrap(sysParts.first?["text"] as? String)
+        XCTAssertTrue(sysText.contains("Ongoing meeting context"))
+        XCTAssertTrue(sysText.contains("Upchain pre-prod 2"))
+        XCTAssertTrue(sysText.contains("Keep pronouns, speaker intent"))
 
         let genConfig = try XCTUnwrap(setup["generationConfig"] as? [String: Any])
         XCTAssertEqual(genConfig["responseModalities"] as? [String], ["AUDIO"])
@@ -254,7 +262,7 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(settings.miniShowEnglish)
         XCTAssertEqual(settings.miniOpacity, 0.92, accuracy: 0.001)
         XCTAssertEqual(settings.fullModeOpacity, 1.0, accuracy: 0.001)
-        XCTAssertTrue(settings.enableContextRefiner)
+        XCTAssertFalse(settings.enableContextRefiner)
         XCTAssertTrue(settings.enableLiveTranslation)
         XCTAssertTrue(settings.enableAutoSave)
         XCTAssertFalse(settings.autoSaveDirectoryPath.isEmpty)
@@ -1769,5 +1777,42 @@ final class CoreTests: XCTestCase {
         // Overflow cap drops oldest samples cleanly without crashing or exceeding chunk timing
         let cappedSys = mixer.appendSystemPCM(makePCM(sample: 500, count: 5000), timestamp: 11.0)
         XCTAssertEqual(cappedSys.count, 2) // maxBufferedSamples = 3200 -> 2 chunks of 1600
+    }
+
+    @MainActor
+    func testBuildLiveDynamicContextSummarizesAndCapsLength() {
+        let suite = "MeetingLiveTranslatorTests-DynamicContext-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let vm = MeetingSessionViewModel(settings: AppSettings(defaults: defaults))
+        vm.stageSummaries = [
+            StageSummary(
+                stageIndex: 1,
+                elapsedStart: 0,
+                elapsedEnd: 300,
+                coveredNoteCount: 8,
+                bullets: ["Thảo luận triển khai Upchain trên pre-prod 2 cho dự án EUDR."],
+                rawText: "- Thảo luận triển khai Upchain trên pre-prod 2 cho dự án EUDR."
+            )
+        ]
+        vm.summaryNotes = [
+            SummaryNote(
+                elapsedStart: 300,
+                elapsedEnd: 335,
+                bullets: ["Fabien sẽ mời team vào test tenant mới."],
+                rawText: "- Fabien sẽ mời team vào test tenant mới.",
+                isFinal: true
+            )
+        ]
+        vm.enEntries = [
+            TranscriptEntry(text: "Please invite Isabelle to pre-prod 2.", isFinal: true)
+        ]
+
+        let ctx = vm.buildLiveDynamicContext()
+        XCTAssertTrue(ctx.contains("Upchain"))
+        XCTAssertTrue(ctx.contains("Fabien"))
+        XCTAssertTrue(ctx.contains("Recent utterances:"))
+        XCTAssertLessThanOrEqual(ctx.count, 900)
     }
 }

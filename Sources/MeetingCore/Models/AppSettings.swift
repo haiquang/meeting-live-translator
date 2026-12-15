@@ -221,7 +221,7 @@ public final class AppSettings: ObservableObject {
         self.fullModeOpacity = savedFullOpacity >= 0.5 ? savedFullOpacity : 1.0
 
         if defaults.object(forKey: Keys.enableContextRefiner) == nil {
-            self.enableContextRefiner = true
+            self.enableContextRefiner = false
         } else {
             self.enableContextRefiner = defaults.bool(forKey: Keys.enableContextRefiner)
         }

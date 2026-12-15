@@ -449,6 +449,12 @@ export const SettingsModal: React.FC<Props> = ({
                       onChange={(e) => onUpdate({ enableContextRefiner: e.target.checked })}
                     />
                   </label>
+                  <div className="settings-help-text">
+                    {t(
+                      'Mặc định tắt để tránh chữ nhảy/viết lại khi đang đọc. Bạn vẫn có thể bấm nút ✨ trên từng dòng để dịch chuẩn theo yêu cầu.',
+                      'Off by default to avoid distracting rewrites while reading. You can still click ✨ on any line to refine it on demand.'
+                    )}
+                  </div>
                 </section>
 
                 <div className="settings-divider" />

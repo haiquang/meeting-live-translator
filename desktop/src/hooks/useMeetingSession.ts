@@ -98,6 +98,8 @@ export function useMeetingSession() {
   const [stageSummaries, setStageSummaries] = useState<StageSummary[]>([]);
   const [questionMessages, setQuestionMessages] = useState<QuestionChatMessage[]>([]);
   const [isGeneratingQuestion, setIsGeneratingQuestion] = useState(false);
+  const [refiningVIEntryIDs, setRefiningVIEntryIDs] = useState<string[]>([]);
+  const refiningVIIDsRef = useRef<string[]>([]);
 
   const [isMiniMode, setIsMiniModeState] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -154,9 +156,40 @@ export function useMeetingSession() {
   notesRef.current = summaryNotes;
   stagesRef.current = stageSummaries;
   questionsRef.current = questionMessages;
+  refiningVIIDsRef.current = refiningVIEntryIDs;
   isCapturingRef.current = isCapturing;
   isPausedRef.current = isPaused;
   isGoogleDriveConnectedRef.current = isGoogleDriveConnected;
+
+  const buildLiveDynamicContext = useCallback((): string => {
+    const lines: string[] = [];
+    const stageBullets = stagesRef.current
+      .slice(-2)
+      .flatMap((s) => s.bullets)
+      .slice(0, 4)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    for (const b of stageBullets) lines.push(`- ${b.slice(0, 160)}`);
+
+    const noteBullets = notesRef.current
+      .filter((n) => n.isFinal)
+      .slice(-3)
+      .flatMap((n) => n.bullets)
+      .slice(0, 6)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    for (const b of noteBullets) lines.push(`- ${b.slice(0, 160)}`);
+
+    const recentEN = enRef.current
+      .filter((e) => e.isFinal)
+      .slice(-3)
+      .map((e) => e.text.trim())
+      .filter(Boolean);
+    if (recentEN.length > 0) {
+      lines.push(`Recent utterances: ${recentEN.map((u) => u.slice(0, 160)).join(' | ')}`);
+    }
+    return lines.join('\n').slice(0, 900);
+  }, []);
 
   // Live service clients
   const translateClientRef = useRef<LiveTranslateClient | null>(null);
@@ -547,12 +580,17 @@ export function useMeetingSession() {
     };
 
     refiner.onRefinedTranslation = (viEntryID, refinedText) => {
+      setRefiningVIEntryIDs((prev) => prev.filter((id) => id !== viEntryID));
       setViTranscripts((prev) =>
         prev.map((item) =>
           item.id === viEntryID ? { ...item, text: refinedText.trim(), isRefined: true } : item
         )
       );
       scheduleAutoSave();
+    };
+
+    refiner.onRefineFailed = (viEntryID) => {
+      setRefiningVIEntryIDs((prev) => prev.filter((id) => id !== viEntryID));
     };
 
     summary.onSummaryDelta = (partial) => {
@@ -588,6 +626,7 @@ export function useMeetingSession() {
           n.id === targetID ? { ...n, rawText: finalText, bullets, isFinal: true } : n
         );
         notesRef.current = updated;
+        translate.updateDynamicContext(buildLiveDynamicContext());
         // Trigger stage roll-up compression when finalized unrolled notes hit 16
         const unrolled = updated.slice(lastSummarizedNoteCountRef.current);
         if (unrolled.length >= 16) {
@@ -637,19 +676,24 @@ export function useMeetingSession() {
       const batch = notesRef.current.slice(startNoteIdx, lastSummarizedNoteCountRef.current);
       const elapsedStart = batch[0]?.elapsedStart ?? 0;
       const elapsedEnd = batch[batch.length - 1]?.elapsedEnd ?? elapsedStart;
-      setStageSummaries((prev) => [
-        ...prev,
-        {
-          id: uid(),
-          stageIndex: prev.length + 1,
-          elapsedStart,
-          elapsedEnd,
-          coveredNoteCount: batch.length || 12,
-          bullets,
-          rawText: finalText,
-          createdAtMs: Date.now(),
-        },
-      ]);
+      setStageSummaries((prev) => {
+        const nextStages = [
+          ...prev,
+          {
+            id: uid(),
+            stageIndex: prev.length + 1,
+            elapsedStart,
+            elapsedEnd,
+            coveredNoteCount: batch.length || 12,
+            bullets,
+            rawText: finalText,
+            createdAtMs: Date.now(),
+          },
+        ];
+        stagesRef.current = nextStages;
+        translate.updateDynamicContext(buildLiveDynamicContext());
+        return nextStages;
+      });
       scheduleAutoSave();
     };
 
@@ -885,6 +929,7 @@ export function useMeetingSession() {
         translationDomainID: cur.translationDomainID,
         glossary: cur.glossaryContext,
         enableTranslationOutput: cur.enableLiveTranslation,
+        dynamicContext: buildLiveDynamicContext(),
       });
 
       summaryClientRef.current?.connect({
@@ -1000,6 +1045,7 @@ export function useMeetingSession() {
         translationDomainID: cur.translationDomainID,
         glossary: cur.glossaryContext,
         enableTranslationOutput: cur.enableLiveTranslation,
+        dynamicContext: buildLiveDynamicContext(),
       });
 
       summaryClientRef.current?.connect({
@@ -1085,6 +1131,7 @@ export function useMeetingSession() {
     setSummaryNotes([]);
     setStageSummaries([]);
     setQuestionMessages([]);
+    setRefiningVIEntryIDs([]);
     telemetryStore.setElapsedSeconds(0);
     lastSummaryTickSecRef.current = 0;
     lastSummaryWallMsRef.current = isCapturingRef.current ? Date.now() : null;
@@ -1124,6 +1171,7 @@ export function useMeetingSession() {
           translationDomainID: cur.translationDomainID,
           glossary: cur.glossaryContext,
           enableTranslationOutput: enabled,
+          dynamicContext: buildLiveDynamicContext(),
         });
         if (enabled && cur.enableContextRefiner) {
           refinerClientRef.current?.connect({
@@ -1154,6 +1202,7 @@ export function useMeetingSession() {
           translationDomainID: domainID,
           glossary: cur.glossaryContext,
           enableTranslationOutput: cur.enableLiveTranslation,
+          dynamicContext: buildLiveDynamicContext(),
         });
         if (cur.enableLiveTranslation) {
           summaryClientRef.current?.disconnect();
@@ -1184,6 +1233,7 @@ export function useMeetingSession() {
           translationDomainID: cur.translationDomainID,
           glossary: cur.glossaryContext,
           enableTranslationOutput: cur.enableLiveTranslation,
+          dynamicContext: buildLiveDynamicContext(),
         });
         if (cur.enableLiveTranslation && cur.enableContextRefiner) {
           refinerClientRef.current?.connect({
@@ -1196,7 +1246,115 @@ export function useMeetingSession() {
         }
       }
     },
-    [updateSettings]
+    [buildLiveDynamicContext, updateSettings]
+  );
+
+  const applyGlossaryContext = useCallback(
+    (newGlossary: string) => {
+      updateSettings({ glossaryContext: newGlossary });
+      if (isCapturingRef.current && !isPausedRef.current && settingsRef.current.apiKey.trim()) {
+        const cur = { ...settingsRef.current, glossaryContext: newGlossary };
+        translateClientRef.current?.updateDynamicContext(buildLiveDynamicContext());
+        translateClientRef.current?.updateGlossary(newGlossary, true);
+        if (!activeSummaryNoteIDRef.current) {
+          summaryClientRef.current?.disconnect();
+          summaryClientRef.current?.connect({
+            apiKey: cur.apiKey.trim(),
+            model: cur.summaryModel,
+            targetLanguageCode: cur.targetLanguageCode,
+            translationDomainID: effectiveSummaryDomainID(cur),
+            glossary: newGlossary,
+            filterOffTopicChatter: cur.filterOffTopicChatter,
+          });
+        }
+        if (cur.enableLiveTranslation && cur.enableContextRefiner) {
+          refinerClientRef.current?.connect({
+            apiKey: cur.apiKey.trim(),
+            model: cur.summaryModel,
+            targetLanguageCode: cur.targetLanguageCode,
+            translationDomainID: cur.translationDomainID,
+            glossary: newGlossary,
+          });
+        }
+      }
+    },
+    [buildLiveDynamicContext, updateSettings]
+  );
+
+  const refineTranslationRow = useCallback(
+    (viEntryID: string) => {
+      const cur = settingsRef.current;
+      const key = cur.apiKey.trim();
+      if (!key) {
+        setIsSettingsOpen(true);
+        setErrorBanner(
+          t(
+            'Vui lòng nhập Gemini API Key trong Cài đặt trước khi dịch chuẩn lại.',
+            'Please enter your Gemini API Key in Settings before refining.'
+          )
+        );
+        return;
+      }
+      if (refiningVIIDsRef.current.includes(viEntryID)) return;
+      const viEntry = viRef.current.find((v) => v.id === viEntryID);
+      if (!viEntry) return;
+
+      let matchedIdx = viEntry.linkedENID
+        ? enRef.current.findIndex((e) => e.id === viEntry.linkedENID)
+        : -1;
+      if (matchedIdx < 0) {
+        let bestDelta = Infinity;
+        enRef.current.forEach((candidate, idx) => {
+          const delta = Math.abs(candidate.timestampMs - viEntry.timestampMs);
+          if (delta <= 15_000 && delta < bestDelta) {
+            bestDelta = delta;
+            matchedIdx = idx;
+          }
+        });
+      }
+
+      let sourceSentence = viEntry.text.trim();
+      let recentOriginal: string[] = [];
+      if (matchedIdx >= 0) {
+        const matchedEN = enRef.current[matchedIdx].text.trim();
+        if (matchedEN) sourceSentence = matchedEN;
+        recentOriginal = enRef.current
+          .slice(Math.max(0, matchedIdx - 5), matchedIdx)
+          .map((e) => e.text.trim())
+          .filter(Boolean);
+      } else {
+        recentOriginal = enRef.current
+          .slice(-5)
+          .map((e) => e.text.trim())
+          .filter(Boolean);
+      }
+      if (!sourceSentence) return;
+
+      const summaryBullets = [
+        ...stagesRef.current.slice(-1).flatMap((s) => s.bullets).slice(0, 2),
+        ...notesRef.current.filter((n) => n.isFinal).slice(-3).flatMap((n) => n.bullets),
+      ].slice(-6);
+
+      refiningVIIDsRef.current = [...refiningVIIDsRef.current, viEntryID];
+      setRefiningVIEntryIDs((prev) => (prev.includes(viEntryID) ? prev : [...prev, viEntryID]));
+      refinerClientRef.current?.enqueueOnDemand(
+        {
+          apiKey: key,
+          model: cur.summaryModel,
+          targetLanguageCode: cur.targetLanguageCode,
+          translationDomainID: cur.translationDomainID,
+          glossary: cur.glossaryContext,
+        },
+        {
+          viEntryID,
+          sentence: sourceSentence,
+          draftTranslation: viEntry.text,
+          recentOriginal,
+          summaryBullets,
+        }
+      );
+    },
+    [t]
   );
 
   const sendQuestion = useCallback((ideaRaw: string) => {
@@ -1771,7 +1929,7 @@ export function useMeetingSession() {
     setStatusNotice(f('Đã lưu Markdown: {0}', 'Saved Markdown: {0}', chosen));
   }, [f]);
 
-  return {
+    return {
     settings,
     updateSettings,
     resetModelSettingsToDefault,
@@ -1798,6 +1956,7 @@ export function useMeetingSession() {
     stageSummaries,
     questionMessages,
     isGeneratingQuestion,
+    refiningVIEntryIDs,
     isMiniMode,
     setWindowMode,
     isSettingsOpen,
@@ -1848,6 +2007,8 @@ export function useMeetingSession() {
     applyLiveTranslationToggle,
     changeDomain,
     changeTargetLanguage,
+    applyGlossaryContext,
+    refineTranslationRow,
     sendQuestion,
     toggleMicrophone,
   };
