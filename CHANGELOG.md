@@ -2,6 +2,17 @@
 
 Tất cả các thay đổi đáng chú ý dành cho người dùng của **Meeting Live Translator** đều được ghi nhận tại đây.
 
+## [0.3.8] - 2026-12-15
+
+Cải tiến chất lượng dịch live 1 lượt đúng ngữ cảnh hơn mà không tự động viết lại làm xao nhãng khi đọc, kèm nhập nhanh ngữ cảnh cuộc họp và nút dịch chuẩn theo yêu cầu trên từng dòng cho cả **macOS**, **Windows** và **Ubuntu**.
+
+### Tính năng mới & Cải tiến
+
+- **Tắt mặc định tự động viết lại câu (`Context Refiner` → OFF):** Chữ dịch live đứng yên dễ theo dõi, đồng thời vẫn giữ công tắc bật lại trong Cài đặt.
+- **Dịch live 1 lượt bám ngữ cảnh (`Dynamic Context Carry-Over`):** Nâng cấp prompt thông dịch viên đồng thời và tự động nạp tóm tắt ngữ cảnh cuộc họp động vào `LiveTranslateClient` sau ~90 giây đầu và mỗi lần xoay phiên 6 phút.
+- **Popover `Ngữ cảnh` & Nút dịch lại `✨` trên từng dòng:** Thêm ô nhập nhanh tên riêng/thuật ngữ áp dụng ngay giữa cuộc họp ngay trên header Dịch trực tiếp và nút `✨` trên từng dòng bản dịch để dịch chuẩn theo yêu cầu bất kỳ lúc nào (đầy đủ 8 ngôn ngữ).
+- Chi tiết release notes xem tại [docs/releases/v0.3.8.md](docs/releases/v0.3.8.md).
+
 ## [0.3.7] - 2026-12-14
 
 Bổ sung nút chuyển nhanh **Hiển thị: Mượt ↔ Batch** ngay trên giao diện chính và tối ưu toàn diện đường truyền + bộ nhớ ngữ cảnh cho cuộc họp dài 45–90+ phút trên cả **macOS**, **Windows** và **Ubuntu**.
