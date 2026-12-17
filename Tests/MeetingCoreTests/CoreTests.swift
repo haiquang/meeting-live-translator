@@ -1815,4 +1815,306 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(ctx.contains("Recent utterances:"))
         XCTAssertLessThanOrEqual(ctx.count, 900)
     }
+
+    func testTeleprompterScriptParsingFoldingAndCJK() {
+        let script = TeleprompterScript.parse("Xin chào các bạn.\n今日はプレゼンです。")
+        XCTAssertEqual(script.blocks.count, 2)
+        XCTAssertEqual(script.tokens.first?.normalizedFolded, "xin")
+        // Verify Vietnamese 'đ' folding works cleanly
+        let dScript = TeleprompterScript.parse("Đường đi đúng đắn.")
+        XCTAssertEqual(dScript.tokens.map(\.normalizedFolded), ["duong", "di", "dung", "dan"])
+
+        // Verify CJK chunks get split into <= 2-character segments rather than one monolithic token
+        XCTAssertGreaterThan(script.speakableCount, 5)
+        XCTAssertEqual(script.tokens.first(where: { $0.normalizedExact == "chào" })?.pauseWeight, 1.0)
+        XCTAssertEqual(script.tokens.first(where: { $0.displayText == "bạn." })?.pauseWeight, 1.75)
+    }
+
+    func testTeleprompterAlignerTracksMonotonicallyAndResistsFalseJumps() {
+        let text = "Xin chào mọi người, hôm nay chúng ta cùng tổng kết tiến độ triển khai hệ thống thanh toán mới cho quý bốn."
+        let script = TeleprompterScript.parse(text)
+        var aligner = TeleprompterAligner(script: script)
+
+        // Step 1: exact cumulative partial recognition moves smoothly
+        let idx1 = aligner.applySpokenText("xin chào mọi người", isCumulativePartial: true)
+        XCTAssertEqual(idx1, 4)
+
+        // Step 2: a noisy unrelated 1-word hallucination far ahead ('mới' at index ~17) must NOT trigger a premature jump
+        let noisyJump = aligner.applySpokenText("mới", isCumulativePartial: false)
+        XCTAssertEqual(noisyJump, 4)
+
+        // Step 3: deliberate 3-word skip ahead catches up cleanly
+        let caughtUp = aligner.applySpokenText("tổng kết tiến độ", isCumulativePartial: false)
+        XCTAssertGreaterThanOrEqual(caughtUp, 11)
+
+        // Step 4: seek & reset behavior
+        aligner.seek(to: 2)
+        XCTAssertEqual(aligner.cursorIndex, 2)
+        aligner.reset()
+        XCTAssertEqual(aligner.cursorIndex, 0)
+
+        // Step 5: progress & estimated remaining seconds
+        XCTAssertEqual(script.progress(at: 0), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(script.estimatedRemainingSeconds(from: 0, wpm: 140), 0)
+    }
+
+    @MainActor
+    func testTeleprompterSettingsDefaults() {
+        let suite = "MeetingLiveTranslatorTests-TeleprompterDefaults-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.teleprompterScript, "")
+        XCTAssertEqual(settings.teleprompterWPM, 140)
+        XCTAssertEqual(settings.teleprompterFontSize, 16.0)
+        XCTAssertEqual(settings.teleprompterSpeechLocale, "vi-VN")
+        XCTAssertEqual(settings.teleprompterVoiceEngine, "apple")
+    }
+
+    func testTeleprompterMarkdownCuesAreSkippedAndSlideSeekingWorks() {
+        let md = """
+        # Slide 1: **Intro**
+        > Pause 2 seconds and smile
+        [Slide 1 cue]
+        <!-- Hidden HTML reminder -->
+        ---
+        Hello **world**, welcome to *our* `v2` [click next slide] demo with [API docs](https://example.com).
+        # Slide 2: Metrics
+        - Latency dropped by **18%**
+        1. Deployed cleanly
+        """
+        let script = TeleprompterScript.parse(md)
+
+        // Verify structural non-spoken blocks
+        let headings = script.blocks.filter {
+            if case .heading = $0.kind { return true }
+            return false
+        }
+        XCTAssertEqual(headings.count, 2)
+        if case let .heading(level, text) = headings[0].kind {
+            XCTAssertEqual(level, 1)
+            XCTAssertEqual(text, "Slide 1: Intro")
+        }
+        let notes = script.blocks.filter {
+            if case .note = $0.kind { return true }
+            return false
+        }
+        XCTAssertEqual(notes.count, 3)
+        XCTAssertTrue(script.blocks.contains { $0.kind == .divider })
+
+        // Verify bullets & numbered lists strip markers cleanly
+        let bullets = script.blocks.filter {
+            if case .bullet = $0.kind { return true }
+            return false
+        }
+        XCTAssertEqual(bullets.count, 2)
+
+        // Inline cue exists visually as non-speakable token, excluded from speakableCount
+        let inlineCues = script.tokens.filter { $0.kind == .cue }
+        XCTAssertEqual(inlineCues.count, 1)
+        XCTAssertEqual(inlineCues[0].displayText, "click next slide")
+        XCTAssertFalse(inlineCues[0].isSpeakable)
+
+        // Markdown link drops URL and keeps spoken label
+        XCTAssertTrue(script.tokens.contains { $0.displayText == "API" && $0.isSpeakable })
+        XCTAssertTrue(script.tokens.contains { $0.displayText == "docs." && $0.isSpeakable })
+        XCTAssertFalse(script.tokens.contains { $0.displayText.contains("example.com") })
+
+        // Bold, italic, code flags preserved on spoken tokens
+        XCTAssertTrue(script.tokens.contains { $0.normalizedFolded == "world" && $0.isBold })
+        XCTAssertTrue(script.tokens.contains { $0.normalizedFolded == "our" && $0.isItalic })
+        XCTAssertTrue(script.tokens.contains { $0.normalizedFolded == "v2" && $0.isCode })
+
+        // Aligner & Auto WPM skip inline cues seamlessly
+        var aligner = TeleprompterAligner(script: script)
+        XCTAssertEqual(script.activeHeadingBlockID(at: aligner.cursorIndex), headings[0].id)
+
+        // Seek to inline cue jumps directly to next speakable word ("demo"), NOT stuck on cue
+        aligner.seek(to: inlineCues[0].id)
+        XCTAssertGreaterThan(aligner.cursorIndex, inlineCues[0].id)
+        XCTAssertTrue(script.tokens[aligner.cursorIndex].isSpeakable)
+
+        // Seek to Slide 2 heading activates Slide 2 banner and lands on "Latency"
+        aligner.seek(to: headings[1].anchorTokenIndex)
+        XCTAssertEqual(script.activeHeadingBlockID(at: aligner.cursorIndex), headings[1].id)
+        XCTAssertEqual(script.tokens[aligner.cursorIndex].normalizedFolded, "latency")
+    }
+
+    @MainActor
+    func testTeleprompterFileImportSanitizesBOMAndValidatesErrors() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TeleprompterImportTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let mdFile = tmpDir.appendingPathComponent("deck.md")
+        let rawWithBOMAndCRLF = "\u{FEFF}# Slide 1: Intro\r\n> Stage cue\r\nHello **everyone**."
+        try rawWithBOMAndCRLF.write(to: mdFile, atomically: true, encoding: .utf8)
+
+        let loaded = try TeleprompterScript.loadText(from: mdFile)
+        XCTAssertFalse(loaded.hasPrefix("\u{FEFF}"))
+        XCTAssertFalse(loaded.contains("\r"))
+        let parsedLoaded = TeleprompterScript.parse(loaded)
+        if case let .heading(_, title) = parsedLoaded.blocks.first?.kind {
+            XCTAssertEqual(title, "Slide 1: Intro")
+        } else {
+            XCTFail("Expected BOM-stripped first line to parse as heading")
+        }
+
+        let suite = "MeetingLiveTranslatorTests-Import-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = MeetingSessionViewModel(settings: AppSettings(defaults: defaults))
+
+        XCTAssertTrue(vm.importTeleprompterScript(from: mdFile))
+        XCTAssertEqual(vm.settings.teleprompterScript, "# Slide 1: Intro\n> Stage cue\nHello **everyone**.")
+        XCTAssertEqual(vm.teleprompterCursorIndex, 0)
+        XCTAssertNil(vm.teleprompterError)
+
+        // Empty file should fail cleanly without overwriting existing script
+        let emptyFile = tmpDir.appendingPathComponent("empty.txt")
+        try "   \r\n  ".write(to: emptyFile, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try TeleprompterScript.loadText(from: emptyFile))
+        XCTAssertFalse(vm.importTeleprompterScript(from: emptyFile))
+        XCTAssertNotNil(vm.teleprompterError)
+        XCTAssertEqual(vm.settings.teleprompterScript, "# Slide 1: Intro\n> Stage cue\nHello **everyone**.")
+    }
+
+    @MainActor
+    func testTeleprompterVoiceTrackerStartStopLifecycleAndFailureReset() async throws {
+        // 1. Calling stop() while inactive must NOT fire spurious onRunningChange(false)
+        let tracker = TeleprompterVoiceTracker()
+        var runningEvents: [Bool] = []
+        tracker.onRunningChange = { running in
+            runningEvents.append(running)
+        }
+        tracker.stop()
+        XCTAssertTrue(runningEvents.isEmpty)
+
+        // 2. Starting voice-follow with Gemini engine and missing API key must surface error and reset playing state
+        let suite = "MeetingLiveTranslatorTests-VoiceLifecycle-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.enableAutoSave = false
+        settings.apiKey = ""
+        settings.teleprompterVoiceEngine = TeleprompterVoiceEngine.gemini.rawValue
+        settings.teleprompterScript = "Xin chào quý anh chị hôm nay."
+
+        let vm = MeetingSessionViewModel(settings: settings)
+        vm.setTeleprompterMode(.voiceFollow)
+        vm.toggleTeleprompterPlayback()
+
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(vm.teleprompterIsPlaying)
+        XCTAssertNotNil(vm.teleprompterError)
+    }
+
+    func testMiniModeTabPropertiesAndWindowLayoutCalculator() {
+        XCTAssertFalse(MiniModeTab.translation.isExpandedPanel)
+        XCTAssertFalse(MiniModeTab.original.isExpandedPanel)
+        XCTAssertFalse(MiniModeTab.summary.isExpandedPanel)
+        XCTAssertTrue(MiniModeTab.questions.isExpandedPanel)
+        XCTAssertTrue(MiniModeTab.teleprompter.isExpandedPanel)
+
+        XCTAssertEqual(MiniModeTab.translation.minHeight, 70)
+        XCTAssertEqual(MiniModeTab.questions.minHeight, 180)
+        XCTAssertEqual(MiniModeTab.teleprompter.minHeight, 180)
+        XCTAssertEqual(MiniModeTab.minWidth, 560)
+
+        let screen = MiniWindowRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // 1. Initial compact frame centered near bottom
+        let initialCompact = MiniWindowLayoutCalculator.computeInitialFrame(
+            visibleFrame: screen,
+            isExpanded: false,
+            savedCompactFrame: nil,
+            savedExpandedWidth: nil,
+            savedExpandedHeight: nil
+        )
+        XCTAssertEqual(initialCompact.height, 84)
+        XCTAssertGreaterThanOrEqual(initialCompact.width, 620)
+        XCTAssertEqual(initialCompact.minY, 28)
+
+        // 2. Transition from bottom-anchored compact bar -> expands UPWARD keeping minY anchored
+        let bottomCompact = MiniWindowRect(x: 320, y: 40, width: 780, height: 84)
+        let expandedUpward = MiniWindowLayoutCalculator.computeTabTransitionFrame(
+            currentFrame: bottomCompact,
+            visibleFrame: screen,
+            targetExpanded: true,
+            savedCompactHeight: nil,
+            savedExpandedHeight: nil
+        )
+        XCTAssertEqual(expandedUpward.width, 780)
+        XCTAssertEqual(expandedUpward.height, 260)
+        XCTAssertEqual(expandedUpward.minY, 40)
+
+        // 3. Transition from top-anchored compact bar (below webcam) -> expands DOWNWARD keeping maxY anchored
+        let topCompact = MiniWindowRect(x: 320, y: 780, width: 760, height: 84) // maxY = 864
+        let expandedDownward = MiniWindowLayoutCalculator.computeTabTransitionFrame(
+            currentFrame: topCompact,
+            visibleFrame: screen,
+            targetExpanded: true,
+            savedCompactHeight: nil,
+            savedExpandedHeight: 280
+        )
+        XCTAssertEqual(expandedDownward.width, 760)
+        XCTAssertEqual(expandedDownward.height, 280)
+        XCTAssertEqual(expandedDownward.maxY, 864)
+        XCTAssertEqual(expandedDownward.minY, 584)
+
+        // 4. Shrinking back to compact restores savedCompactHeight while preserving anchor
+        let shrunkBack = MiniWindowLayoutCalculator.computeTabTransitionFrame(
+            currentFrame: expandedDownward,
+            visibleFrame: screen,
+            targetExpanded: false,
+            savedCompactHeight: 96,
+            savedExpandedHeight: 280
+        )
+        XCTAssertEqual(shrunkBack.width, 760)
+        XCTAssertEqual(shrunkBack.height, 96)
+        XCTAssertEqual(shrunkBack.maxY, 864)
+
+        // 5. Clamping inside visible screen bounds if pushed near right/top edge
+        let nearEdge = MiniWindowRect(x: 1100, y: 830, width: 780, height: 84)
+        let clampedExpanded = MiniWindowLayoutCalculator.computeTabTransitionFrame(
+            currentFrame: nearEdge,
+            visibleFrame: screen,
+            targetExpanded: true,
+            savedCompactHeight: nil,
+            savedExpandedHeight: nil
+        )
+        XCTAssertLessThanOrEqual(clampedExpanded.maxX, screen.maxX)
+        XCTAssertLessThanOrEqual(clampedExpanded.maxY, screen.maxY)
+        XCTAssertGreaterThanOrEqual(clampedExpanded.minY, screen.minY)
+    }
+
+    func testTeleprompterLongParagraphNoMidSentenceBlockSplitAndPreservesStandaloneDash() {
+        let paragraph = "Nhờ vậy, mọi hướng dẫn hôm nay đều bám sát thực tế vận hành tại nhà máy — từ lúc đăng ký trên `Optchain`, chuẩn hoá dữ liệu chất lượng và truy xuất nguồn gốc cho đến báo cáo và hỗ trợ áp dụng. Bây giờ, chúng ta cùng điểm qua các mốc thời gian quan trọng."
+        let script = TeleprompterScript.parse(paragraph)
+
+        // Over 45 tokens must stay in 1 continuous block without hard mid-sentence line breaks
+        XCTAssertGreaterThan(script.tokens.count, 45)
+        XCTAssertEqual(script.blocks.count, 1)
+
+        // Standalone em-dash remains separate (isSpeakable == false) rather than gluing onto "máy"
+        XCTAssertTrue(script.tokens.contains(where: { $0.displayText == "máy" && $0.isSpeakable }))
+        XCTAssertFalse(script.tokens.contains(where: { $0.displayText == "máy—" }))
+        guard let dashIndex = script.tokens.firstIndex(where: { $0.displayText == "—" }) else {
+            return XCTFail("Expected standalone em-dash token")
+        }
+        XCTAssertFalse(script.tokens[dashIndex].isSpeakable)
+
+        // Trailing comma immediately after inline code (`Optchain`,) still merges cleanly onto the token
+        XCTAssertTrue(script.tokens.contains(where: { $0.displayText == "Optchain," && $0.isCode && $0.isSpeakable }))
+
+        // Aligner skips standalone em-dash from "máy" straight to "từ"
+        var aligner = TeleprompterAligner(script: script)
+        aligner.seek(to: dashIndex - 1)
+        XCTAssertEqual(script.tokens[aligner.cursorIndex].displayText, "máy")
+        XCTAssertTrue(aligner.advanceOneWord())
+        XCTAssertEqual(script.tokens[aligner.cursorIndex].displayText, "từ")
+    }
 }

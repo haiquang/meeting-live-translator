@@ -186,6 +186,52 @@ export const PlatformBridge = {
     return typeof selected === 'string' ? selected : null;
   },
 
+  async pickAndReadScriptFile(): Promise<{ name: string; content: string; size?: number } | null> {
+    if (hasTauri()) {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: 'Script (Markdown / Text)', extensions: ['md', 'markdown', 'txt'] }],
+      });
+      if (typeof selected !== 'string' || !selected) return null;
+      const content = await tauriInvoke<string>('read_text_file', { filePath: selected });
+      const name = selected.split(/[/\\]/).pop() ?? selected;
+      return { name, content };
+    }
+
+    if (typeof document === 'undefined') return null;
+    return await new Promise<{ name: string; content: string; size?: number } | null>((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.md,.markdown,.txt,text/markdown,text/plain';
+      let settled = false;
+      const finish = (value: { name: string; content: string; size?: number } | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) {
+          finish(null);
+          return;
+        }
+        try {
+          if (file.size > 2 * 1024 * 1024) {
+            finish({ name: file.name, content: '', size: file.size });
+            return;
+          }
+          const content = await file.text();
+          finish({ name: file.name, content, size: file.size });
+        } catch {
+          finish(null);
+        }
+      };
+      input.oncancel = () => finish(null);
+      input.click();
+    });
+  },
+
   async saveFileDialog(defaultName: string, extensions: string[]): Promise<string | null> {
     if (!hasTauri()) return defaultName;
     const { save } = await import('@tauri-apps/plugin-dialog');
@@ -199,6 +245,11 @@ export const PlatformBridge = {
   async setWindowMode(isMini: boolean): Promise<void> {
     if (!hasTauri()) return;
     await tauriInvoke<void>('set_window_mode', { isMini });
+  },
+
+  async setMiniWindowSize(expanded: boolean, width?: number, height?: number): Promise<void> {
+    if (!hasTauri()) return;
+    await tauriInvoke<void>('set_mini_window_size', { expanded, width, height });
   },
 
   async setAlwaysOnTop(enabled: boolean): Promise<void> {

@@ -78,9 +78,15 @@ public final class MeetingSessionViewModel: ObservableObject {
     @Published public var googleDriveSyncError: String? = nil
     @Published public var lastGoogleDriveFolderURL: URL? = nil
     @Published public var refiningVIEntryIDs: Set<UUID> = []
+    @Published public var teleprompterCursorIndex: Int = 0
+    @Published public var teleprompterIsPlaying: Bool = false
+    @Published public var teleprompterMode: TeleprompterMode = .autoWPM
+    @Published public var teleprompterAudioLevel: Float = 0
+    @Published public var teleprompterError: String? = nil
     @Published public var errorBanner: String?
 
     public let settings: AppSettings
+    public private(set) var teleprompterScriptModel: TeleprompterScript
 
     private let audioCapture = SystemAudioCapture()
     private let translateClient = LiveTranslateClient()
@@ -89,6 +95,11 @@ public final class MeetingSessionViewModel: ObservableObject {
     private let questionClient = LiveQuestionCoachClient()
     private let minutesClient = GeminiMinutesClient()
     private let googleDriveClient = GoogleDriveClient()
+    private let teleprompterVoiceTracker = TeleprompterVoiceTracker()
+    private var teleprompterAligner: TeleprompterAligner
+    private var teleprompterWPMTask: Task<Void, Never>?
+    private var teleprompterVoiceStartTask: Task<Void, Never>?
+    private var teleprompterStartGeneration: UInt64 = 0
     private var minutesGenerationTask: Task<Void, Never>?
     private let autoSaveStore = MeetingAutoSaveStore()
 
@@ -131,6 +142,10 @@ public final class MeetingSessionViewModel: ObservableObject {
 
     public init(settings: AppSettings = AppSettings()) {
         self.settings = settings
+        let parsedScript = TeleprompterScript.parse(settings.teleprompterScript)
+        self.teleprompterScriptModel = parsedScript
+        self.teleprompterAligner = TeleprompterAligner(script: parsedScript)
+        self.teleprompterCursorIndex = parsedScript.firstSpeakableIndex(from: 0)
         setupCallbacks()
         observeSettings()
         setupSystemLifecycleMonitors()
@@ -145,6 +160,39 @@ public final class MeetingSessionViewModel: ObservableObject {
     private func setupCallbacks() {
         audioCapture.onPCMChunk = { [weak self] pcmChunk in
             self?.translateClient.sendAudioChunk(pcmChunk)
+        }
+
+        audioCapture.onRawMicPCM16k = { [weak self] pcmChunk in
+            self?.teleprompterVoiceTracker.feedExternalPCM16k(pcmChunk)
+        }
+
+        teleprompterVoiceTracker.onTranscript = { [weak self] spokenText, isCumulative in
+            guard let self, self.teleprompterIsPlaying, self.teleprompterMode == .voiceFollow else { return }
+            let nextIdx = self.teleprompterAligner.applySpokenText(spokenText, isCumulativePartial: isCumulative)
+            if nextIdx != self.teleprompterCursorIndex {
+                self.teleprompterCursorIndex = nextIdx
+            }
+            if nextIdx >= self.teleprompterScriptModel.tokens.count {
+                self.stopTeleprompter()
+            }
+        }
+
+        teleprompterVoiceTracker.onAudioActivity = { [weak self] rms in
+            self?.teleprompterAudioLevel = rms
+        }
+
+        teleprompterVoiceTracker.onError = { [weak self] msg in
+            self?.teleprompterError = msg
+        }
+
+        teleprompterVoiceTracker.onRunningChange = { [weak self] running in
+            guard let self else { return }
+            guard self.teleprompterMode == .voiceFollow else { return }
+            if running {
+                self.teleprompterIsPlaying = true
+            } else if self.teleprompterVoiceStartTask == nil && self.teleprompterIsPlaying {
+                self.teleprompterIsPlaying = false
+            }
         }
 
         audioCapture.onAudioLevel = { [weak self] level in
@@ -749,6 +797,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         summaryClient.disconnect()
         refinerClient.disconnect()
         questionClient.disconnect()
+        syncTeleprompterExternalMicMode()
 
         let previousTask = audioLifecycleTask
         audioLifecycleTask = Task { @MainActor [weak self] in
@@ -779,6 +828,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         if !isUpdatingSummary && !isCompressingStage {
             summaryClient.disconnect()
         }
+        syncTeleprompterExternalMicMode()
 
         let previousTask = audioLifecycleTask
         audioLifecycleTask = Task { @MainActor [weak self] in
@@ -873,6 +923,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             if isRunning && !isPaused {
                 try? audioCapture.setMicrophoneEnabled(false)
             }
+            syncTeleprompterExternalMicMode()
             return
         }
 
@@ -880,6 +931,7 @@ public final class MeetingSessionViewModel: ObservableObject {
             guard let self else { return }
             await self.audioLifecycleTask?.value
             await self.attachMicrophoneIfEnabled()
+            self.syncTeleprompterExternalMicMode()
         }
     }
 
@@ -890,6 +942,7 @@ public final class MeetingSessionViewModel: ObservableObject {
         let granted = await SystemAudioCapture.requestMicrophonePermissionIfNeeded()
         guard granted else {
             settings.captureMicrophone = false
+            syncTeleprompterExternalMicMode()
             errorBanner = lang.text(
                 "Chưa có quyền Microphone. Hãy bật quyền trong System Settings > Privacy & Security > Microphone.",
                 "Microphone permission denied. Enable it in System Settings > Privacy & Security > Microphone."
@@ -900,8 +953,10 @@ public final class MeetingSessionViewModel: ObservableObject {
         guard isRunning, !isPaused, settings.captureMicrophone else { return }
         do {
             try audioCapture.setMicrophoneEnabled(true)
+            syncTeleprompterExternalMicMode()
         } catch {
             settings.captureMicrophone = false
+            syncTeleprompterExternalMicMode()
             errorBanner = lang.format(
                 "Không thể bật Microphone: {0}",
                 "Unable to enable Microphone: {0}",
@@ -1955,6 +2010,7 @@ public final class MeetingSessionViewModel: ObservableObject {
     }
 
     public func prepareForTermination() {
+        stopTeleprompter()
         flushAutoSaveOnTerminate()
         if isRunning || isPaused {
             stop()
@@ -2586,5 +2642,183 @@ public final class MeetingSessionViewModel: ObservableObject {
                 isStreaming: false
             )
         ]
+    }
+
+    // MARK: - Presentation Teleprompter
+
+    private var isSharedMeetingMicActive: Bool {
+        isRunning && !isPaused && settings.captureMicrophone
+    }
+
+    private func syncTeleprompterExternalMicMode() {
+        teleprompterVoiceTracker.switchExternalMicMode(useExternalMicFeed: isSharedMeetingMicActive)
+    }
+
+    public func syncTeleprompterScript(_ newText: String) {
+        if settings.teleprompterScript != newText {
+            settings.teleprompterScript = newText
+        }
+        let parsed = TeleprompterScript.parse(newText)
+        teleprompterScriptModel = parsed
+        teleprompterAligner.updateScript(parsed, preserveCursor: true)
+        teleprompterCursorIndex = teleprompterAligner.cursorIndex
+    }
+
+    public func setTeleprompterMode(_ mode: TeleprompterMode) {
+        guard teleprompterMode != mode else { return }
+        stopTeleprompter()
+        teleprompterError = nil
+        teleprompterMode = mode
+    }
+
+    public func toggleTeleprompterPlayback() {
+        if teleprompterIsPlaying {
+            stopTeleprompter()
+            return
+        }
+
+        guard teleprompterScriptModel.speakableCount > 0 else { return }
+        if teleprompterCursorIndex >= teleprompterScriptModel.tokens.count {
+            resetTeleprompter()
+        }
+
+        teleprompterError = nil
+        switch teleprompterMode {
+        case .autoWPM:
+            teleprompterIsPlaying = true
+            startTeleprompterWPMTask()
+
+        case .voiceFollow:
+            teleprompterVoiceStartTask?.cancel()
+            teleprompterStartGeneration &+= 1
+            let startGen = teleprompterStartGeneration
+            teleprompterIsPlaying = true
+            let engine = TeleprompterVoiceEngine(rawValue: settings.teleprompterVoiceEngine) ?? .apple
+            let localeID = settings.teleprompterSpeechLocale
+            let apiKey = settings.trimmedAPIKey
+            let translateModel = settings.translateModel
+            let useExternalMic = isSharedMeetingMicActive
+            let appLang = settings.appLanguage
+
+            teleprompterVoiceStartTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let started = await self.teleprompterVoiceTracker.start(
+                    engine: engine,
+                    localeIdentifier: localeID,
+                    apiKey: apiKey,
+                    translateModel: translateModel,
+                    useExternalMicFeed: useExternalMic,
+                    appLanguage: appLang
+                )
+                guard !Task.isCancelled,
+                      self.teleprompterStartGeneration == startGen,
+                      self.teleprompterMode == .voiceFollow else {
+                    if started {
+                        self.teleprompterVoiceTracker.stop()
+                    }
+                    return
+                }
+                self.teleprompterVoiceStartTask = nil
+                self.teleprompterIsPlaying = started
+            }
+        }
+    }
+
+    public func stopTeleprompter() {
+        teleprompterStartGeneration &+= 1
+        teleprompterVoiceStartTask?.cancel()
+        teleprompterVoiceStartTask = nil
+        teleprompterWPMTask?.cancel()
+        teleprompterWPMTask = nil
+        teleprompterVoiceTracker.stop()
+        teleprompterIsPlaying = false
+        teleprompterAudioLevel = 0
+    }
+
+    public func resetTeleprompter() {
+        stopTeleprompter()
+        teleprompterError = nil
+        teleprompterAligner.reset()
+        teleprompterCursorIndex = teleprompterAligner.cursorIndex
+    }
+
+    public func seekTeleprompter(to tokenIndex: Int) {
+        teleprompterAligner.seek(to: tokenIndex)
+        teleprompterCursorIndex = teleprompterAligner.cursorIndex
+    }
+
+    public func adjustTeleprompterWPM(delta: Int) {
+        settings.teleprompterWPM = min(280, max(60, settings.teleprompterWPM + delta))
+    }
+
+    public func adjustTeleprompterFontSize(delta: Double) {
+        settings.teleprompterFontSize = min(26.0, max(12.0, settings.teleprompterFontSize + delta))
+    }
+
+    @discardableResult
+    public func importTeleprompterScript(from url: URL) -> Bool {
+        let lang = settings.appLanguage
+        do {
+            let text = try TeleprompterScript.loadText(from: url)
+            stopTeleprompter()
+            syncTeleprompterScript(text)
+            resetTeleprompter()
+            teleprompterError = nil
+            return true
+        } catch let error as TeleprompterImportError {
+            switch error {
+            case .fileTooLarge:
+                teleprompterError = lang.text(
+                    "File quá lớn (tối đa 2 MB).",
+                    "File is too large (max 2 MB)."
+                )
+            case .emptyFile:
+                teleprompterError = lang.text(
+                    "File đã chọn đang trống.",
+                    "The selected file is empty."
+                )
+            case .unreadableFile:
+                teleprompterError = lang.text(
+                    "Không thể đọc nội dung file đã chọn.",
+                    "Unable to read the selected file."
+                )
+            }
+            return false
+        } catch {
+            teleprompterError = lang.text(
+                "Không thể đọc nội dung file đã chọn.",
+                "Unable to read the selected file."
+            )
+            return false
+        }
+    }
+
+    private func startTeleprompterWPMTask() {
+        teleprompterWPMTask?.cancel()
+        teleprompterWPMTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.teleprompterIsPlaying, self.teleprompterMode == .autoWPM else { break }
+                let idx = self.teleprompterAligner.cursorIndex
+                guard idx < self.teleprompterScriptModel.tokens.count else {
+                    self.stopTeleprompter()
+                    break
+                }
+                let token = self.teleprompterScriptModel.tokens[idx]
+                let baseSeconds = 60.0 / Double(max(40, self.settings.teleprompterWPM))
+                let delaySeconds = max(0.08, baseSeconds * token.pauseWeight)
+                let delayNs = UInt64(delaySeconds * 1_000_000_000)
+
+                try? await Task.sleep(nanoseconds: delayNs)
+                if Task.isCancelled { break }
+                guard self.teleprompterIsPlaying, self.teleprompterMode == .autoWPM else { break }
+
+                let hasMore = self.teleprompterAligner.advanceOneWord()
+                self.teleprompterCursorIndex = self.teleprompterAligner.cursorIndex
+                if !hasMore {
+                    self.stopTeleprompter()
+                    break
+                }
+            }
+        }
     }
 }

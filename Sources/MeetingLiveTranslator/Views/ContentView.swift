@@ -3,12 +3,19 @@ import AppKit
 import UniformTypeIdentifiers
 import MeetingCore
 
+private enum AssistantPaneTab {
+    case questions
+    case teleprompter
+}
+
 struct ContentView: View {
     @ObservedObject var viewModel: MeetingSessionViewModel
     @ObservedObject var settings: AppSettings
     @Binding var isMiniMode: Bool
+    @Binding var showSettings: Bool
 
-    @State private var showSettings = false
+    @State private var assistantTab: AssistantPaneTab = .questions
+    @State private var isEditingTeleprompter = false
     @State private var showOpacityPopover = false
     @State private var showDomainPopover = false
     @State private var showQuickContextPopover = false
@@ -1300,48 +1307,206 @@ struct ContentView: View {
 
     private var questionCoachPanel: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(StudioTheme.accentTealBright)
-
-                Text(t("Gợi ý câu hỏi", "Question Coach"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(StudioTheme.inkPrimary)
-                    .shadow(color: textShadow, radius: 1.5, y: 1)
-                    .lineLimit(1)
-
-                Text(t("GỐC", "ORIG"))
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(StudioTheme.inkSecondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color(hex: 0x222834, alpha: 0.95))
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    assistantTabButton(
+                        tab: .questions,
+                        icon: "bubble.left.and.text.bubble.right",
+                        title: t("Câu hỏi", "Questions")
                     )
-                    .fixedSize()
+                    assistantTabButton(
+                        tab: .teleprompter,
+                        icon: "text.alignleft",
+                        title: t("Thuyết trình", "Script")
+                    )
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(StudioTheme.canvasBase.opacity(isTransparent ? 0.65 : 0.9))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(borderStroke, lineWidth: 1)
+                )
+                .fixedSize()
 
-                Spacer()
+                if assistantTab == .questions {
+                    Text(t("GỐC", "ORIG"))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(StudioTheme.inkSecondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color(hex: 0x222834, alpha: 0.95))
+                        )
+                        .fixedSize()
+                }
 
-                if !viewModel.questionMessages.isEmpty {
-                    Button {
-                        viewModel.clearQuestionChat()
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11))
-                            .foregroundStyle(StudioTheme.inkSecondary)
+                Spacer(minLength: 4)
+
+                if assistantTab == .questions {
+                    if !viewModel.questionMessages.isEmpty {
+                        Button {
+                            viewModel.clearQuestionChat()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(t("Xóa lịch sử gợi ý câu hỏi", "Clear question chat history"))
                     }
-                    .buttonStyle(.plain)
-                    .help(t("Xóa lịch sử gợi ý câu hỏi", "Clear question chat history"))
+                } else {
+                    HStack(spacing: 4) {
+                        Button {
+                            importTeleprompterScriptFile()
+                        } label: {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(StudioTheme.inkSecondary)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(StudioTheme.controlFillSolid)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(t("Nhập kịch bản từ file (.md, .txt)", "Import script from file (.md, .txt)"))
+
+                        Button {
+                            viewModel.adjustTeleprompterFontSize(delta: -1.5)
+                        } label: {
+                            Text("A-")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(StudioTheme.inkSecondary)
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(StudioTheme.controlFillSolid)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(t("Giảm cỡ chữ", "Decrease font size"))
+
+                        Button {
+                            viewModel.adjustTeleprompterFontSize(delta: 1.5)
+                        } label: {
+                            Text("A+")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(StudioTheme.inkSecondary)
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(StudioTheme.controlFillSolid)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(t("Tăng cỡ chữ", "Increase font size"))
+
+                        Button {
+                            if !isEditingTeleprompter && viewModel.teleprompterIsPlaying {
+                                viewModel.stopTeleprompter()
+                            }
+                            isEditingTeleprompter.toggle()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isEditingTeleprompter ? "book" : "pencil")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(isEditingTeleprompter ? t("Đọc", "Read") : t("Sửa", "Edit"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundStyle(isEditingTeleprompter ? .white : StudioTheme.inkSecondary)
+                            .padding(.horizontal, 7)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(isEditingTeleprompter ? StudioTheme.accentTeal : StudioTheme.controlFillSolid)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .stroke(StudioTheme.elevatedBorder, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                    }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .frame(height: panelHeaderHeight)
             .background(headerSurface)
 
             Rectangle().fill(borderStroke).frame(height: 1)
 
+            if assistantTab == .teleprompter {
+                TeleprompterTabView(
+                    viewModel: viewModel,
+                    settings: settings,
+                    isEditing: $isEditingTeleprompter,
+                    onImportFile: importTeleprompterScriptFile
+                )
+            } else {
+                questionCoachBody
+            }
+        }
+        .background(StudioTheme.canvasRecessed.opacity(bgAlpha))
+    }
+
+    private func assistantTabButton(
+        tab: AssistantPaneTab,
+        icon: String,
+        title: String
+    ) -> some View {
+        let isSelected = assistantTab == tab
+        return Button {
+            assistantTab = tab
+            if tab == .teleprompter && settings.teleprompterScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                isEditingTeleprompter = true
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? StudioTheme.accentTealBright : StudioTheme.inkMuted)
+                Text(title)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? StudioTheme.inkPrimary : StudioTheme.inkSecondary)
+                    .shadow(color: textShadow, radius: 1.5, y: 1)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isSelected ? StudioTheme.controlFillActive : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    private func importTeleprompterScriptFile() {
+        if TeleprompterFileImporter.presentOpenPanel(for: viewModel) {
+            isEditingTeleprompter = false
+        }
+    }
+
+    @ViewBuilder
+    private var questionCoachBody: some View {
             if viewModel.questionMessages.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
@@ -1440,8 +1605,6 @@ struct ContentView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(barSurface)
-        }
-        .background(StudioTheme.canvasRecessed.opacity(bgAlpha))
     }
 
     private func questionBubble(_ msg: QuestionChatMessage) -> some View {

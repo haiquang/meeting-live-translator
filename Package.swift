@@ -29,6 +29,7 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("PDFKit"),
                 .linkedFramework("Security"),
+                .linkedFramework("Speech"),
                 .linkedFramework("UserNotifications")
             ]
         ),

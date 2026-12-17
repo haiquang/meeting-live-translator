@@ -35,6 +35,8 @@ struct MeetingLiveTranslatorApp: App {
     @StateObject private var settings: AppSettings
     @StateObject private var viewModel: MeetingSessionViewModel
     @State private var isMiniMode: Bool = false
+    @State private var selectedMiniTab: MiniTab = .translation
+    @State private var showSettings: Bool = false
 
     init() {
         #if DEBUG
@@ -53,6 +55,18 @@ struct MeetingLiveTranslatorApp: App {
         _viewModel = StateObject(wrappedValue: MeetingSessionViewModel(settings: appSettings))
     }
 
+    private var miniModeBinding: Binding<Bool> {
+        Binding(
+            get: { isMiniMode },
+            set: { nextMini in
+                if nextMini && viewModel.teleprompterIsPlaying {
+                    selectedMiniTab = .teleprompter
+                }
+                isMiniMode = nextMini
+            }
+        )
+    }
+
     var body: some Scene {
         Window("Meeting Live Translator", id: "main") {
             Group {
@@ -60,14 +74,23 @@ struct MeetingLiveTranslatorApp: App {
                     MiniSubtitleView(
                         viewModel: viewModel,
                         settings: settings,
-                        isMiniMode: $isMiniMode
+                        isMiniMode: miniModeBinding,
+                        selectedTab: $selectedMiniTab,
+                        onOpenSettings: {
+                            isMiniMode = false
+                            showSettings = true
+                        }
                     )
-                    .frame(minWidth: 500, minHeight: 70)
+                    .frame(
+                        minWidth: CGFloat(MiniModeTab.minWidth),
+                        minHeight: CGFloat(selectedMiniTab.minHeight)
+                    )
                 } else {
                     ContentView(
                         viewModel: viewModel,
                         settings: settings,
-                        isMiniMode: $isMiniMode
+                        isMiniMode: miniModeBinding,
+                        showSettings: $showSettings
                     )
                     .frame(minWidth: 920, minHeight: 620)
                 }
@@ -85,6 +108,7 @@ struct MeetingLiveTranslatorApp: App {
             .background(
                 WindowAccessor(
                     isMiniMode: isMiniMode,
+                    miniTab: selectedMiniTab,
                     fullModeAlwaysOnTop: settings.fullModeAlwaysOnTop,
                     hideFromScreenShare: settings.hideFromScreenShare,
                     fullModeOpacity: settings.fullModeOpacity,
@@ -99,7 +123,7 @@ struct MeetingLiveTranslatorApp: App {
         .commands {
             CommandMenu(settings.appLanguage.text("Chế độ hiển thị", "View Mode")) {
                 Button(settings.appLanguage.text("Chuyển Full / Mini Subtitle", "Toggle Full / Mini Subtitle")) {
-                    isMiniMode.toggle()
+                    miniModeBinding.wrappedValue.toggle()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             }
@@ -109,6 +133,7 @@ struct MeetingLiveTranslatorApp: App {
 
 struct WindowAccessor: NSViewRepresentable {
     let isMiniMode: Bool
+    let miniTab: MiniTab
     let fullModeAlwaysOnTop: Bool
     let hideFromScreenShare: Bool
     let fullModeOpacity: Double
@@ -117,8 +142,10 @@ struct WindowAccessor: NSViewRepresentable {
 
     final class Coordinator {
         var lastAppliedMiniMode: Bool?
+        var lastAppliedMiniExpanded: Bool?
         var savedFullFrame: NSRect?
-        var savedMiniFrame: NSRect?
+        var savedCompactMiniFrame: NSRect?
+        var savedExpandedMiniSize: NSSize?
         weak var observedWindow: NSWindow?
         var closeObserver: NSObjectProtocol?
 
@@ -187,11 +214,14 @@ struct WindowAccessor: NSViewRepresentable {
         window.alphaValue = 1.0
 
         let modeChanged = coordinator.lastAppliedMiniMode != isMiniMode
+        let visibleNS = (window.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let visibleRect = toMiniRect(visibleNS)
 
         if modeChanged {
             if let previousMode = coordinator.lastAppliedMiniMode {
                 if previousMode {
-                    coordinator.savedMiniFrame = window.frame
+                    saveOutgoingMiniGeometry(frame: window.frame, visibleFrame: visibleNS, coordinator: coordinator)
                 } else {
                     coordinator.savedFullFrame = window.frame
                 }
@@ -205,23 +235,19 @@ struct WindowAccessor: NSViewRepresentable {
                 window.standardWindowButton(.closeButton)?.isHidden = true
                 window.standardWindowButton(.miniaturizeButton)?.isHidden = true
                 window.standardWindowButton(.zoomButton)?.isHidden = true
-                window.minSize = NSSize(width: 500, height: 70)
-                let targetFrame: NSRect
-                if let savedMini = coordinator.savedMiniFrame,
-                   savedMini.height <= 130,
-                   savedMini.width >= 500 {
-                    targetFrame = savedMini
-                } else {
-                    let visible = (window.screen ?? NSScreen.main)?.visibleFrame
-                        ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-                    let width: CGFloat = min(780, max(520, visible.width - 120))
-                    let height: CGFloat = 84
-                    let originX = visible.midX - width / 2
-                    let originY = visible.minY + 28
-                    targetFrame = NSRect(x: originX, y: originY, width: width, height: height)
-                }
-                window.setFrame(targetFrame, display: true, animate: true)
+                let isExpanded = miniTab.isExpandedPanel
+                window.minSize = NSSize(width: MiniModeTab.minWidth, height: miniTab.minHeight)
+                let targetRect = MiniWindowLayoutCalculator.computeInitialFrame(
+                    visibleFrame: visibleRect,
+                    isExpanded: isExpanded,
+                    savedCompactFrame: coordinator.savedCompactMiniFrame.map(toMiniRect),
+                    savedExpandedWidth: coordinator.savedExpandedMiniSize.map { Double($0.width) },
+                    savedExpandedHeight: coordinator.savedExpandedMiniSize.map { Double($0.height) }
+                )
+                coordinator.lastAppliedMiniExpanded = isExpanded
+                window.setFrame(toNSRect(targetRect), display: true, animate: true)
             } else {
+                coordinator.lastAppliedMiniExpanded = nil
                 window.styleMask.remove(.fullSizeContentView)
                 window.titleVisibility = .visible
                 window.standardWindowButton(.closeButton)?.isHidden = false
@@ -232,6 +258,19 @@ struct WindowAccessor: NSViewRepresentable {
                     window.setFrame(savedFull, display: true, animate: true)
                 }
             }
+        } else if isMiniMode, coordinator.lastAppliedMiniExpanded != miniTab.isExpandedPanel {
+            saveOutgoingMiniGeometry(frame: window.frame, visibleFrame: visibleNS, coordinator: coordinator)
+            let targetExpanded = miniTab.isExpandedPanel
+            window.minSize = NSSize(width: MiniModeTab.minWidth, height: miniTab.minHeight)
+            let targetRect = MiniWindowLayoutCalculator.computeTabTransitionFrame(
+                currentFrame: toMiniRect(window.frame),
+                visibleFrame: visibleRect,
+                targetExpanded: targetExpanded,
+                savedCompactHeight: coordinator.savedCompactMiniFrame.map { Double($0.height) },
+                savedExpandedHeight: coordinator.savedExpandedMiniSize.map { Double($0.height) }
+            )
+            coordinator.lastAppliedMiniExpanded = targetExpanded
+            window.setFrame(toNSRect(targetRect), display: true, animate: true)
         }
 
         window.sharingType = hideFromScreenShare ? .none : .readOnly
@@ -245,6 +284,28 @@ struct WindowAccessor: NSViewRepresentable {
             window.collectionBehavior = fullModeAlwaysOnTop ? [.fullScreenAuxiliary] : []
             window.isMovableByWindowBackground = false
         }
+    }
+
+    private func saveOutgoingMiniGeometry(frame: NSRect, visibleFrame: NSRect, coordinator: Coordinator) {
+        let wasExpanded = coordinator.lastAppliedMiniExpanded ?? false
+        if wasExpanded {
+            coordinator.savedExpandedMiniSize = frame.size
+            if let compact = coordinator.savedCompactMiniFrame {
+                let compactH = compact.height
+                let anchoredY = frame.midY > visibleFrame.midY ? (frame.maxY - compactH) : frame.minY
+                coordinator.savedCompactMiniFrame = NSRect(x: frame.minX, y: anchoredY, width: frame.width, height: compactH)
+            }
+        } else {
+            coordinator.savedCompactMiniFrame = frame
+        }
+    }
+
+    private func toMiniRect(_ rect: NSRect) -> MiniWindowRect {
+        MiniWindowRect(x: Double(rect.origin.x), y: Double(rect.origin.y), width: Double(rect.size.width), height: Double(rect.size.height))
+    }
+
+    private func toNSRect(_ rect: MiniWindowRect) -> NSRect {
+        NSRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     }
 }
 
@@ -263,24 +324,42 @@ private enum SnapshotRunner {
         settings.apiKey = "AIza-sample-key"
         let vm = MeetingSessionViewModel(settings: settings)
         vm.loadSamplePreviewData()
+        vm.syncTeleprompterScript(
+            """
+            # Slide 1: Q4 Rollout Plan
+            > Maintain eye contact, steady pace
+            Good morning everyone, today we review **Q4 latency benchmarks** [Show slide 2] and finalize the mobile release schedule.
+            """
+        )
+        vm.seekTeleprompter(to: 8)
 
         let fm = FileManager.default
         try? fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
 
         render(
-            view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false)),
+            view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false), showSettings: .constant(false)),
             size: NSSize(width: 920, height: 620),
             to: "\(outputDir)/full-920x620.png"
         )
         render(
-            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true)),
-            size: NSSize(width: 760, height: 84),
-            to: "\(outputDir)/mini-760x84-translation.png"
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.translation)),
+            size: NSSize(width: 780, height: 84),
+            to: "\(outputDir)/mini-780x84-translation.png"
         )
         render(
-            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), initialTab: .summary),
-            size: NSSize(width: 540, height: 84),
-            to: "\(outputDir)/mini-540x84-summary.png"
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.summary)),
+            size: NSSize(width: 560, height: 84),
+            to: "\(outputDir)/mini-560x84-summary.png"
+        )
+        render(
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.questions)),
+            size: NSSize(width: 780, height: 240),
+            to: "\(outputDir)/mini-780x240-questions.png"
+        )
+        render(
+            view: MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.teleprompter)),
+            size: NSSize(width: 780, height: 260),
+            to: "\(outputDir)/mini-780x260-teleprompter.png"
         )
         settings.miniOpacity = 0.40
         let miniBrightTest = ZStack {
@@ -294,13 +373,36 @@ private enum SnapshotRunner {
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Color.black.opacity(0.35))
             }
-            MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true))
-                .frame(width: 740, height: 84)
+            MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.translation))
+                .frame(width: 760, height: 84)
         }
         render(
             view: miniBrightTest,
-            size: NSSize(width: 760, height: 96),
-            to: "\(outputDir)/mini-transparent-bright-760x84.png"
+            size: NSSize(width: 780, height: 96),
+            to: "\(outputDir)/mini-transparent-bright-780x84.png"
+        )
+
+        let miniBrightTeleprompterTest = ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.94), Color(red: 0.85, green: 0.90, blue: 0.96)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 8) {
+                Text("Q4 Rollout Timeline • Budget Signoff • Risk Mitigation")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(Color.black.opacity(0.30))
+                Text("API Gateway • Cutover Readiness • Mobile Milestones")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Color.black.opacity(0.22))
+            }
+            MiniSubtitleView(viewModel: vm, settings: settings, isMiniMode: .constant(true), selectedTab: .constant(.teleprompter))
+                .frame(width: 780, height: 260)
+        }
+        render(
+            view: miniBrightTeleprompterTest,
+            size: NSSize(width: 800, height: 280),
+            to: "\(outputDir)/mini-transparent-teleprompter-780x260.png"
         )
         settings.miniOpacity = 0.92
 
@@ -314,7 +416,7 @@ private enum SnapshotRunner {
         ] {
             settings.appLanguageCode = langCode
             render(
-                view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false)),
+                view: ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false), showSettings: .constant(false)),
                 size: NSSize(width: 920, height: 620),
                 to: "\(outputDir)/\(fileName)"
             )
@@ -337,7 +439,7 @@ private enum SnapshotRunner {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Color.black.opacity(0.20))
             }
-            ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false))
+            ContentView(viewModel: vm, settings: settings, isMiniMode: .constant(false), showSettings: .constant(false))
         }
         render(
             view: brightBackdropTest,

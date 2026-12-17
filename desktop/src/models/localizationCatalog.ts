@@ -3375,5 +3375,253 @@ export const LOCALIZATION_CATALOG: Record<string, LocalizedSet> = {
     "fr": "Client OAuth personnalisé (Avancé)",
     "es": "Cliente OAuth personalizado (Avanzado)",
     "de": "Eigener OAuth-Client (Erweitert)"
+  },
+  "Questions": {
+    "zh": "提问建议",
+    "ja": "質問ガイド",
+    "ko": "질문 도우미",
+    "fr": "Questions",
+    "es": "Preguntas",
+    "de": "Fragen"
+  },
+  "Script": {
+    "zh": "演讲提词",
+    "ja": "プレゼン原稿",
+    "ko": "발표 대본",
+    "fr": "Script",
+    "es": "Guion",
+    "de": "Skript"
+  },
+  "Edit": {
+    "zh": "编辑",
+    "ja": "編集",
+    "ko": "편집",
+    "fr": "Modifier",
+    "es": "Editar",
+    "de": "Bearbeiten"
+  },
+  "Read": {
+    "zh": "阅读",
+    "ja": "閲覧",
+    "ko": "읽기",
+    "fr": "Lire",
+    "es": "Leer",
+    "de": "Lesen"
+  },
+  "Start Reading": {
+    "zh": "开始阅读",
+    "ja": "読み上げ開始",
+    "ko": "읽기 시작",
+    "fr": "Commencer",
+    "es": "Empezar a leer",
+    "de": "Lesen starten"
+  },
+  "Auto": {
+    "zh": "自动",
+    "ja": "自動",
+    "ko": "자동",
+    "fr": "Auto",
+    "es": "Auto",
+    "de": "Auto"
+  },
+  "Voice": {
+    "zh": "语音",
+    "ja": "音声",
+    "ko": "음성",
+    "fr": "Voix",
+    "es": "Voz",
+    "de": "Stimme"
+  },
+  "Reset": {
+    "zh": "重置",
+    "ja": "リセット",
+    "ko": "초기화",
+    "fr": "Réinitialiser",
+    "es": "Restablecer",
+    "de": "Zurücksetzen"
+  },
+  "Click any word to jump": {
+    "zh": "点击任意词即可跳转到该位置",
+    "ja": "任意の単語をクリックしてその位置へ移動",
+    "ko": "아무 단어나 클릭하면 해당 위치로 이동합니다",
+    "fr": "Cliquez sur n'importe quel mot pour y accéder",
+    "es": "Haz clic en cualquier palabra para saltar allí",
+    "de": "Auf ein beliebiges Wort klicken, um dorthin zu springen"
+  },
+  "Paste or type your presentation script here...": {
+    "zh": "在此粘贴或输入演讲稿内容...",
+    "ja": "プレゼン原稿をここに貼り付けるか入力してください...",
+    "ko": "발표 대본을 여기에 붙여넣거나 입력하세요...",
+    "fr": "Collez ou saisissez votre texte de présentation ici...",
+    "es": "Pega o escribe aquí tu guion de presentación...",
+    "de": "Präsentationstext hier einfügen oder eingeben..."
+  },
+  "Already-read text dims while the current phrase stays brightly highlighted.": {
+    "zh": "已读文字会自动变暗，当前句与正在读的词保持高亮。",
+    "ja": "読み終えた文字は暗くなり、現在のフレーズが明るく強調表示されます。",
+    "ko": "이미 읽은 텍스트는 흐려지고 현재 읽는 구절이 밝게 강조됩니다.",
+    "fr": "Le texte déjà lu s'estompe tandis que le passage en cours reste mis en évidence.",
+    "es": "El texto ya leído se atenúa mientras la frase actual permanece destacada.",
+    "de": "Bereits gelesener Text wird abgedunkelt, während die aktuelle Stelle hell hervorgehoben bleibt."
+  },
+  "No presentation script yet.": {
+    "zh": "暂无演讲稿内容。",
+    "ja": "プレゼン原稿がまだありません。",
+    "ko": "아직 발표 대본이 없습니다.",
+    "fr": "Aucun script de présentation pour le moment.",
+    "es": "Aún no hay guion de presentación.",
+    "de": "Noch kein Präsentationsskript vorhanden."
+  },
+  "Meeting Mic": {
+    "zh": "会议麦克风",
+    "ja": "会議マイク",
+    "ko": "회의 마이크",
+    "fr": "Micro réunion",
+    "es": "Micro reunión",
+    "de": "Meeting-Mikro"
+  },
+  "Using meeting mic": {
+    "zh": "正在复用会议麦克风",
+    "ja": "会議マイクを共有中",
+    "ko": "회의 마이크 공유 사용 중",
+    "fr": "Utilise le micro de la réunion",
+    "es": "Usando el micro de la reunión",
+    "de": "Nutzt das Meeting-Mikrofon"
+  },
+  "Voice track requires microphone permission.": {
+    "zh": "语音跟随需要麦克风权限。",
+    "ja": "音声追従にはマイクの権限が必要です。",
+    "ko": "음성 추적에는 마이크 권한이 필요합니다.",
+    "fr": "Le suivi vocal nécessite l'autorisation du microphone.",
+    "es": "El seguimiento por voz requiere permiso de micrófono.",
+    "de": "Die Sprachverfolgung erfordert Mikrofonberechtigung."
+  },
+  "Unable to connect voice tracking. Switch to Auto (WPM) mode.": {
+    "zh": "无法连接语音识别服务，请切换为自动速度 (WPM) 模式。",
+    "ja": "音声追従に接続できません。自動 (WPM) モードに切り替えてください。",
+    "ko": "음성 추적에 연결할 수 없습니다. 자동(WPM) 모드로 전환하세요.",
+    "fr": "Impossible de connecter le suivi vocal. Passez en mode Auto (WPM).",
+    "es": "No se pudo conectar el seguimiento por voz. Cambia al modo Auto (WPM).",
+    "de": "Sprachverfolgung konnte nicht verbunden werden. Bitte auf Auto (WPM) umschalten."
+  },
+  "Gemini Live voice tracking requires a Gemini API Key in Settings.": {
+    "zh": "Gemini Live 语音跟随需要在设置中配置 Gemini API Key。",
+    "ja": "Gemini Live 音声追従には設定で Gemini API Key が必要です。",
+    "ko": "Gemini Live 음성 추적은 설정에 Gemini API Key가 필요합니다.",
+    "fr": "Le suivi vocal Gemini Live nécessite une clé API Gemini dans les Paramètres.",
+    "es": "El seguimiento por voz de Gemini Live requiere una clave API de Gemini en Ajustes.",
+    "de": "Die Gemini-Live-Sprachverfolgung erfordert einen Gemini-API-Schlüssel in den Einstellungen."
+  },
+  "Decrease font size": {
+    "zh": "减小字号",
+    "ja": "文字サイズを小さくする",
+    "ko": "글자 크기 줄이기",
+    "fr": "Réduire la taille de police",
+    "es": "Reducir tamaño de fuente",
+    "de": "Schriftgröße verkleinern"
+  },
+  "Increase font size": {
+    "zh": "增大字号",
+    "ja": "文字サイズを大きくする",
+    "ko": "글자 크기 키우기",
+    "fr": "Augmenter la taille de police",
+    "es": "Aumentar tamaño de fuente",
+    "de": "Schriftgröße vergrößern"
+  },
+  "Words per minute": {
+    "zh": "每分钟字数 (WPM)",
+    "ja": "毎分単語数 (WPM)",
+    "ko": "분당 단어 수 (WPM)",
+    "fr": "Mots par minute",
+    "es": "Palabras por minuto",
+    "de": "Wörter pro Minute"
+  },
+  "{0} words · ~{1}": {
+    "zh": "{0} 词 · 约 {1}",
+    "ja": "{0} 語 · 約 {1}",
+    "ko": "{0}단어 · 약 {1}",
+    "fr": "{0} mots · ~{1}",
+    "es": "{0} palabras · ~{1}",
+    "de": "{0} Wörter · ~{1}"
+  },
+  "Microphone is shared read-only cleanly with online meetings": {
+    "zh": "麦克风以只读方式安全共享，不会干扰线上会议通话",
+    "ja": "マイクは読み取り専用で安全に共有され、オンライン会議に影響しません",
+    "ko": "마이크는 읽기 전용으로 안전하게 공유되어 온라인 회의에 영향을 주지 않습니다",
+    "fr": "Le microphone est partagé en lecture seule sans perturber les réunions en ligne",
+    "es": "El micrófono se comparte solo lectura sin afectar a las reuniones en línea",
+    "de": "Das Mikrofon wird schreibgeschützt geteilt und stört Online-Meetings nicht"
+  },
+  "Markdown cues: # Slide headers, > Notes, and [inline cues] are skipped while reading; **bold** adds emphasis.": {
+    "zh": "支持 Markdown：# 幻灯片标题、> 备注 与 [提示语] 阅读时自动跳过，**加粗** 用于强调。",
+    "ja": "Markdown対応：# スライド見出し、> メモ、[合図] は読み上げ時にスキップ、**太字** で強調できます。",
+    "ko": "Markdown 지원: # 슬라이드 제목, > 메모, [큐 노트]는 읽을 때 자동 건너뛰며 **굵게**로 강조합니다.",
+    "fr": "Markdown : # Titres de diapo, > Notes et [indications] sont ignorés à la lecture ; **gras** met en valeur.",
+    "es": "Markdown: # Títulos de diapositiva, > Notas y [indicaciones] se omiten al leer; **negrita** destaca.",
+    "de": "Markdown: # Folien-Titel, > Notizen und [Regiehinweise] werden übersprungen; **fett** hebt hervor."
+  },
+  "Insert Sample": {
+    "zh": "插入示例",
+    "ja": "サンプル挿入",
+    "ko": "샘플 삽입",
+    "fr": "Insérer un exemple",
+    "es": "Insertar ejemplo",
+    "de": "Beispiel einfügen"
+  },
+  "Click to jump to this section": {
+    "zh": "点击跳转到此部分",
+    "ja": "クリックしてこのセクションへ移動",
+    "ko": "클릭하여 이 섹션으로 이동",
+    "fr": "Cliquer pour aller à cette section",
+    "es": "Haz clic para saltar a esta sección",
+    "de": "Klicken, um zu diesem Abschnitt zu springen"
+  },
+  "Import": {
+    "zh": "导入文件",
+    "ja": "読み込む",
+    "ko": "가져오기",
+    "fr": "Importer",
+    "es": "Importar",
+    "de": "Importieren"
+  },
+  "Import script from file (.md, .txt)": {
+    "zh": "从文件导入演讲稿 (.md, .txt)",
+    "ja": "ファイルから原稿を読み込む (.md, .txt)",
+    "ko": "파일에서 대본 가져오기 (.md, .txt)",
+    "fr": "Importer un script depuis un fichier (.md, .txt)",
+    "es": "Importar guion desde archivo (.md, .txt)",
+    "de": "Skript aus Datei importieren (.md, .txt)"
+  },
+  "The selected file is empty.": {
+    "zh": "所选文件内容为空。",
+    "ja": "選択したファイルは空です。",
+    "ko": "선택한 파일이 비어 있습니다.",
+    "fr": "Le fichier sélectionné est vide.",
+    "es": "El archivo seleccionado está vacío.",
+    "de": "Die ausgewählte Datei ist leer."
+  },
+  "File is too large (max 2 MB).": {
+    "zh": "文件过大（最大 2 MB）。",
+    "ja": "ファイルサイズが大きすぎます（最大 2 MB）。",
+    "ko": "파일이 너무 큽니다 (최대 2 MB).",
+    "fr": "Le fichier est trop volumineux (max 2 Mo).",
+    "es": "El archivo es demasiado grande (máx. 2 MB).",
+    "de": "Datei ist zu groß (max. 2 MB)."
+  },
+  "Unable to read the selected file.": {
+    "zh": "无法读取所选文件。",
+    "ja": "選択したファイルを読み込めません。",
+    "ko": "선택한 파일을 읽을 수 없습니다.",
+    "fr": "Impossible de lire le fichier sélectionné.",
+    "es": "No se puede leer el archivo seleccionado.",
+    "de": "Ausgewählte Datei konnte nicht gelesen werden."
+  },
+  "Open Settings": {
+    "zh": "打开设置",
+    "ja": "設定を開く",
+    "ko": "설정 열기",
+    "fr": "Ouvrir les réglages",
+    "es": "Abrir ajustes",
+    "de": "Einstellungen öffnen"
   }
 };

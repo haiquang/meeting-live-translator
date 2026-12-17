@@ -34,6 +34,11 @@ public final class AppSettings: ObservableObject {
         static let googleDriveSyncDocx = "mlt.googleDriveSyncDocx"
         static let googleDriveSyncPdf = "mlt.googleDriveSyncPdf"
         static let googleDriveSyncMarkdown = "mlt.googleDriveSyncMarkdown"
+        static let teleprompterScript = "mlt.teleprompterScript"
+        static let teleprompterWPM = "mlt.teleprompterWPM"
+        static let teleprompterFontSize = "mlt.teleprompterFontSize"
+        static let teleprompterSpeechLocale = "mlt.teleprompterSpeechLocale"
+        static let teleprompterVoiceEngine = "mlt.teleprompterVoiceEngine"
     }
 
     private let defaults: UserDefaults
@@ -162,6 +167,40 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(googleDriveSyncMarkdown, forKey: Keys.googleDriveSyncMarkdown) }
     }
 
+    @Published public var teleprompterScript: String {
+        didSet { defaults.set(teleprompterScript, forKey: Keys.teleprompterScript) }
+    }
+
+    @Published public var teleprompterWPM: Int {
+        didSet {
+            let clamped = min(300, max(60, teleprompterWPM))
+            if clamped != teleprompterWPM {
+                teleprompterWPM = clamped
+                return
+            }
+            defaults.set(teleprompterWPM, forKey: Keys.teleprompterWPM)
+        }
+    }
+
+    @Published public var teleprompterFontSize: Double {
+        didSet {
+            let clamped = min(26.0, max(12.0, teleprompterFontSize))
+            if abs(clamped - teleprompterFontSize) > 0.001 {
+                teleprompterFontSize = clamped
+                return
+            }
+            defaults.set(teleprompterFontSize, forKey: Keys.teleprompterFontSize)
+        }
+    }
+
+    @Published public var teleprompterSpeechLocale: String {
+        didSet { defaults.set(teleprompterSpeechLocale, forKey: Keys.teleprompterSpeechLocale) }
+    }
+
+    @Published public var teleprompterVoiceEngine: String {
+        didSet { defaults.set(teleprompterVoiceEngine, forKey: Keys.teleprompterVoiceEngine) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -264,6 +303,16 @@ public final class AppSettings: ObservableObject {
         }
         self.googleDriveSyncPdf = defaults.bool(forKey: Keys.googleDriveSyncPdf)
         self.googleDriveSyncMarkdown = defaults.bool(forKey: Keys.googleDriveSyncMarkdown)
+
+        self.teleprompterScript = defaults.string(forKey: Keys.teleprompterScript) ?? ""
+        let savedWPM = defaults.object(forKey: Keys.teleprompterWPM) != nil ? defaults.integer(forKey: Keys.teleprompterWPM) : 140
+        self.teleprompterWPM = min(300, max(60, savedWPM))
+        let savedTpFont = defaults.object(forKey: Keys.teleprompterFontSize) != nil ? defaults.double(forKey: Keys.teleprompterFontSize) : 16.0
+        self.teleprompterFontSize = min(26.0, max(12.0, savedTpFont))
+        let savedLocale = defaults.string(forKey: Keys.teleprompterSpeechLocale)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.teleprompterSpeechLocale = savedLocale.isEmpty ? "vi-VN" : savedLocale
+        let savedVoiceEngine = defaults.string(forKey: Keys.teleprompterVoiceEngine)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.teleprompterVoiceEngine = savedVoiceEngine == "gemini" ? "gemini" : "apple"
     }
 
     public var trimmedAPIKey: String {

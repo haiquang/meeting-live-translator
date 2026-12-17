@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  BookOpen,
   BookText,
   CheckCircle2,
   Copy,
   FileDown,
+  FileText,
   Filter,
+  FolderOpen,
   Languages,
   Loader2,
   MessageSquarePlus,
+  Pencil,
   Send,
   Sparkles,
   X,
@@ -18,6 +22,7 @@ import {
   connectionStateLabel,
 } from '../models/appLanguage';
 import { domainLocalizedDisplayName, resolveTranslationDomain } from '../models/domains';
+import { TeleprompterSessionController } from '../hooks/useTeleprompterSession';
 import {
   ConnectionState,
   QuestionChatMessage,
@@ -30,6 +35,7 @@ import {
 import { formatClockHMS, formatTimeRange } from '../services/formatters';
 import { DomainPickerPopover } from './DomainPickerPopover';
 import { SmoothStreamingText } from './SmoothStreamingText';
+import { TeleprompterTab } from './TeleprompterTab';
 
 interface Props {
   uiLanguage: AppLanguageCode;
@@ -41,6 +47,10 @@ interface Props {
   filterOffTopicChatter: boolean;
   enableSmoothStreaming: boolean;
   summaryIntervalSeconds: number;
+  teleprompter: TeleprompterSessionController;
+  teleprompterScript: string;
+  teleprompterWPM: number;
+  teleprompterFontSize: number;
   enTranscripts: TranscriptEntry[];
   viTranscripts: TranscriptEntry[];
   summaryNotes: SummaryNote[];
@@ -58,6 +68,8 @@ interface Props {
   onToggleLiveTranslation: (enabled: boolean) => void;
   onToggleFilterOffTopic: (enabled: boolean) => void;
   onToggleSmoothStreaming: (enabled: boolean) => void;
+  onUpdateTeleprompterWPM: (wpm: number) => void;
+  onUpdateTeleprompterFontSize: (fontSize: number) => void;
   onSendQuestion: (idea: string) => void;
   onDeleteSummaryNote: (noteID: string) => void;
   onExportSessionMarkdown: () => void;
@@ -301,6 +313,10 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   filterOffTopicChatter,
   enableSmoothStreaming,
   summaryIntervalSeconds,
+  teleprompter,
+  teleprompterScript,
+  teleprompterWPM,
+  teleprompterFontSize,
   enTranscripts,
   viTranscripts,
   summaryNotes,
@@ -318,6 +334,8 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   onToggleLiveTranslation,
   onToggleFilterOffTopic,
   onToggleSmoothStreaming,
+  onUpdateTeleprompterWPM,
+  onUpdateTeleprompterFontSize,
   onSendQuestion,
   onDeleteSummaryNote,
   onExportSessionMarkdown,
@@ -327,6 +345,7 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
   const [topLeftPct, setTopLeftPct] = useState(34);
   const [bottomLeftPct, setBottomLeftPct] = useState(50);
 
+  const [assistantTab, setAssistantTab] = useState<'questions' | 'teleprompter'>('questions');
   const [questionInput, setQuestionInput] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -402,111 +421,179 @@ export const MainWorkspace: React.FC<Props> = React.memo(({
       <div className="workspace-grid" ref={containerRef}>
         {/* TOP ROW: Question Coach + Summary */}
         <div className="workspace-row" style={{ height: `${topHeightPct}%` }}>
-          {/* Pane 1: Question Coach */}
+          {/* Pane 1: Question Coach + Presentation Teleprompter */}
           <section className="pane-card pane-card-alt" style={{ width: `${topLeftPct}%` }}>
             <div className="pane-header">
-              <div className="pane-title">
-                <MessageSquarePlus size={14} color="#818cf8" />
-                <span>{t('Gợi ý câu hỏi', 'Question Coach')}</span>
+              <div className="pane-tab-group">
+                <button
+                  type="button"
+                  className={`pane-tab-btn ${assistantTab === 'questions' ? 'active' : ''}`}
+                  onClick={() => setAssistantTab('questions')}
+                >
+                  <MessageSquarePlus size={12.5} color={assistantTab === 'questions' ? '#2dd4bf' : undefined} />
+                  <span>{t('Câu hỏi', 'Questions')}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`pane-tab-btn ${assistantTab === 'teleprompter' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAssistantTab('teleprompter');
+                    if (!teleprompterScript.trim()) {
+                      teleprompter.setIsEditing(true);
+                    }
+                  }}
+                >
+                  <FileText size={12.5} color={assistantTab === 'teleprompter' ? '#2dd4bf' : undefined} />
+                  <span>{t('Thuyết trình', 'Script')}</span>
+                </button>
               </div>
               <div className="pane-tools">
-                <span className="pill-badge">Original Lang</span>
+                {assistantTab === 'questions' ? (
+                  <span className="pill-badge">Original Lang</span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="tp-header-btn"
+                      title={t('Nhập kịch bản từ file (.md, .txt)', 'Import script from file (.md, .txt)')}
+                      onClick={() => void teleprompter.importFromFile()}
+                    >
+                      <FolderOpen size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tp-header-btn"
+                      title={t('Giảm cỡ chữ', 'Decrease font size')}
+                      onClick={() => onUpdateTeleprompterFontSize(teleprompterFontSize - 1.5)}
+                    >
+                      A-
+                    </button>
+                    <button
+                      type="button"
+                      className="tp-header-btn"
+                      title={t('Tăng cỡ chữ', 'Increase font size')}
+                      onClick={() => onUpdateTeleprompterFontSize(teleprompterFontSize + 1.5)}
+                    >
+                      A+
+                    </button>
+                    <button
+                      type="button"
+                      className={`tp-header-btn ${teleprompter.isEditing ? 'active' : ''}`}
+                      onClick={() => teleprompter.setIsEditing(!teleprompter.isEditing)}
+                    >
+                      {teleprompter.isEditing ? <BookOpen size={11} /> : <Pencil size={11} />}
+                      <span>{teleprompter.isEditing ? t('Đọc', 'Read') : t('Sửa', 'Edit')}</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            <div className="pane-body-wrap">
-              <div className="pane-body" ref={qScroll.scrollRef} onScroll={qScroll.onScroll}>
-                {questionMessages.length === 0 ? (
-                  <div className="empty-state">
-                    <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                      {t('Chưa có câu hỏi nào.', 'No questions yet.')}
-                    </div>
-                    <div style={{ fontSize: 12 }}>
-                      {t(
-                        'Nhập ý bạn muốn hỏi bên dưới; AI sẽ đọc Tóm tắt & Transcript để viết thành câu hỏi tự nhiên bằng ngôn ngữ của cuộc họp.',
-                        'Type your question idea below; AI uses the Summary & Transcript to phrase it naturally in the meeting language.'
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  questionMessages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`question-bubble ${
-                        msg.role === 'user' ? 'question-user' : 'question-ai'
-                      }`}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          marginBottom: 3,
-                          fontSize: 10.5,
-                          color: 'var(--text-muted)',
-                        }}
-                      >
-                        <span>{msg.role === 'user' ? t('Ý muốn hỏi', 'Your Idea') : t('Câu hỏi gợi ý', 'Suggested Question')}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>{formatClockHMS(msg.timestampMs)}</span>
-                          {msg.role === 'assistant' && msg.text && !msg.isStreaming && (
-                            <button
-                              type="button"
-                              className="ctrl-btn"
-                              style={{ height: 20, padding: '0 5px', fontSize: 10.5 }}
-                              onClick={() => void copyText(msg.text, msg.id)}
-                            >
-                              {copiedKey === msg.id ? <CheckCircle2 size={11} color="#10b981" /> : <Copy size={11} />}
-                            </button>
+            {assistantTab === 'teleprompter' ? (
+              <TeleprompterTab
+                t={t}
+                teleprompter={teleprompter}
+                wpm={teleprompterWPM}
+                fontSize={teleprompterFontSize}
+                onUpdateWPM={onUpdateTeleprompterWPM}
+              />
+            ) : (
+              <>
+                <div className="pane-body-wrap">
+                  <div className="pane-body" ref={qScroll.scrollRef} onScroll={qScroll.onScroll}>
+                    {questionMessages.length === 0 ? (
+                      <div className="empty-state">
+                        <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          {t('Chưa có câu hỏi nào.', 'No questions yet.')}
+                        </div>
+                        <div style={{ fontSize: 12 }}>
+                          {t(
+                            'Nhập ý bạn muốn hỏi bên dưới; AI sẽ đọc Tóm tắt & Transcript để viết thành câu hỏi tự nhiên bằng ngôn ngữ của cuộc họp.',
+                            'Type your question idea below; AI uses the Summary & Transcript to phrase it naturally in the meeting language.'
                           )}
                         </div>
                       </div>
-                      <div style={{ whiteSpace: 'pre-wrap' }}>
-                        {msg.role === 'assistant' && msg.text ? (
-                          <SmoothStreamingText
-                            entryId={msg.id}
-                            text={msg.text}
-                            isFinal={!msg.isStreaming}
-                            enabled={enableSmoothStreaming}
-                            onRevealProgress={qScroll.nudgeToBottom}
-                          />
-                        ) : (
-                          msg.text || (msg.isStreaming ? '...' : '')
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-              {!qScroll.isPinned && questionMessages.length > 0 && (
-                <button type="button" className="jump-latest-btn" onClick={qScroll.jumpToBottom}>
-                  <ArrowDown size={11} />
-                  <span>{t('Mới nhất', 'Latest')}</span>
-                </button>
-              )}
-            </div>
+                    ) : (
+                      questionMessages.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className={`question-bubble ${
+                            msg.role === 'user' ? 'question-user' : 'question-ai'
+                          }`}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              marginBottom: 3,
+                              fontSize: 10.5,
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            <span>{msg.role === 'user' ? t('Ý muốn hỏi', 'Your Idea') : t('Câu hỏi gợi ý', 'Suggested Question')}</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span>{formatClockHMS(msg.timestampMs)}</span>
+                              {msg.role === 'assistant' && msg.text && !msg.isStreaming && (
+                                <button
+                                  type="button"
+                                  className="ctrl-btn"
+                                  style={{ height: 20, padding: '0 5px', fontSize: 10.5 }}
+                                  onClick={() => void copyText(msg.text, msg.id)}
+                                >
+                                  {copiedKey === msg.id ? <CheckCircle2 size={11} color="#10b981" /> : <Copy size={11} />}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div style={{ whiteSpace: 'pre-wrap' }}>
+                            {msg.role === 'assistant' && msg.text ? (
+                              <SmoothStreamingText
+                                entryId={msg.id}
+                                text={msg.text}
+                                isFinal={!msg.isStreaming}
+                                enabled={enableSmoothStreaming}
+                                onRevealProgress={qScroll.nudgeToBottom}
+                              />
+                            ) : (
+                              msg.text || (msg.isStreaming ? '...' : '')
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {!qScroll.isPinned && questionMessages.length > 0 && (
+                    <button type="button" className="jump-latest-btn" onClick={qScroll.jumpToBottom}>
+                      <ArrowDown size={11} />
+                      <span>{t('Mới nhất', 'Latest')}</span>
+                    </button>
+                  )}
+                </div>
 
-            <form className="question-composer" onSubmit={handleSubmitQuestion}>
-              <input
-                type="text"
-                className="question-input"
-                value={questionInput}
-                onChange={(e) => setQuestionInput(e.target.value)}
-                placeholder={t(
-                  'Nhập ý muốn hỏi (VD: hỏi về site & business partner)...',
-                  'Type what you want to ask (e.g. ask about rollout risks)...'
-                )}
-              />
-              <button
-                type="submit"
-                className="ctrl-btn ctrl-btn-primary"
-                disabled={isGeneratingQuestion || !questionInput.trim()}
-                title={t('Tạo câu hỏi', 'Generate question')}
-              >
-                <Send size={13} />
-              </button>
-            </form>
+                <form className="question-composer" onSubmit={handleSubmitQuestion}>
+                  <input
+                    type="text"
+                    className="question-input"
+                    value={questionInput}
+                    onChange={(e) => setQuestionInput(e.target.value)}
+                    placeholder={t(
+                      'Nhập ý muốn hỏi (VD: hỏi về site & business partner)...',
+                      'Type what you want to ask (e.g. ask about rollout risks)...'
+                    )}
+                  />
+                  <button
+                    type="submit"
+                    className="ctrl-btn ctrl-btn-primary"
+                    disabled={isGeneratingQuestion || !questionInput.trim()}
+                    title={t('Tạo câu hỏi', 'Generate question')}
+                  >
+                    <Send size={13} />
+                  </button>
+                </form>
+              </>
+            )}
           </section>
 
           <div

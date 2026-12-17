@@ -108,6 +108,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>Ứng dụng cần quyền thu âm thanh hệ thống từ cuộc họp (Google Meet, Zoom, Teams...) để tạo transcript và dịch trực tiếp.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Ứng dụng sử dụng Microphone (khi bạn bật tùy chọn + Mic) để ghi lại giọng nói của bạn trong cuộc họp.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Ứng dụng sử dụng nhận dạng giọng nói cục bộ (on-device) cho chế độ đọc thuyết trình để tự động đánh dấu chữ theo nhịp đọc của bạn.</string>
 ${PLIST_DRIVE_ENTRIES}
 </dict>
 </plist>

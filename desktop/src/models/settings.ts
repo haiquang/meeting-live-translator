@@ -38,6 +38,9 @@ export interface AppSettings {
   googleDriveSyncDocx: boolean;
   googleDriveSyncPdf: boolean;
   googleDriveSyncMarkdown: boolean;
+  teleprompterScript: string;
+  teleprompterWPM: number;
+  teleprompterFontSize: number;
 }
 
 const STORAGE_KEY = 'mlt.desktop.settings.v1';
@@ -75,6 +78,9 @@ export function createDefaultSettings(defaultSaveDir = ''): AppSettings {
     googleDriveSyncDocx: true,
     googleDriveSyncPdf: false,
     googleDriveSyncMarkdown: false,
+    teleprompterScript: '',
+    teleprompterWPM: 140,
+    teleprompterFontSize: 16,
   };
 }
 
@@ -105,6 +111,15 @@ export function loadSettings(defaultSaveDir = ''): AppSettings {
       googleDriveSyncDocx: parsed.googleDriveSyncDocx ?? base.googleDriveSyncDocx,
       googleDriveSyncPdf: parsed.googleDriveSyncPdf ?? base.googleDriveSyncPdf,
       googleDriveSyncMarkdown: parsed.googleDriveSyncMarkdown ?? base.googleDriveSyncMarkdown,
+      teleprompterScript: typeof parsed.teleprompterScript === 'string' ? parsed.teleprompterScript : base.teleprompterScript,
+      teleprompterWPM:
+        typeof parsed.teleprompterWPM === 'number'
+          ? Math.min(300, Math.max(60, Math.round(parsed.teleprompterWPM)))
+          : base.teleprompterWPM,
+      teleprompterFontSize:
+        typeof parsed.teleprompterFontSize === 'number'
+          ? Math.min(26, Math.max(12, parsed.teleprompterFontSize))
+          : base.teleprompterFontSize,
     };
   } catch {
     return base;

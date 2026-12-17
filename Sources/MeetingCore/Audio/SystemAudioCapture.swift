@@ -5,6 +5,7 @@ import CoreMedia
 
 public final class SystemAudioCapture: NSObject, @unchecked Sendable {
     public var onPCMChunk: ((Data) -> Void)?
+    public var onRawMicPCM16k: ((Data) -> Void)?
     public var onAudioLevel: ((Float) -> Void)?
     public var onError: ((String) -> Void)?
     public var onUnexpectedStop: ((String) -> Void)?
@@ -228,6 +229,7 @@ public final class SystemAudioCapture: NSObject, @unchecked Sendable {
 
             self.sampleQueue.async {
                 guard self.isCapturing else { return }
+                self.onRawMicPCM16k?(pcmData)
                 let micRMS = PCMConverter.normalizedRMS(pcm16Data: pcmData)
                 if micRMS > 0.002 {
                     self.emitAudioLevelThrottled(micRMS)

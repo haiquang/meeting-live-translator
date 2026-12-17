@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { MainWorkspace } from './components/MainWorkspace';
 import { MeetingMinutesModal } from './components/MeetingMinutesModal';
@@ -6,10 +6,121 @@ import { MiniSubtitleBar } from './components/MiniSubtitleBar';
 import { SettingsModal } from './components/SettingsModal';
 import { TopControlBar } from './components/TopControlBar';
 import { useMeetingSession } from './hooks/useMeetingSession';
+import { useTeleprompterSession } from './hooks/useTeleprompterSession';
+import {
+  MiniTab,
+  isExpandedMiniTab,
+  resolveMiniTargetDimensions,
+} from './services/miniLayout';
+import { PlatformBridge } from './services/platformBridge';
 
 export const App: React.FC = () => {
   const s = useMeetingSession();
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [miniTab, setMiniTab] = useState<MiniTab>('translation');
+  const savedCompactHeightRef = useRef<number | undefined>(undefined);
+  const savedExpandedHeightRef = useRef<number | undefined>(undefined);
+
+  const handleUpdateTeleprompterScript = React.useCallback(
+    (teleprompterScript: string) => {
+      s.updateSettings({ teleprompterScript });
+    },
+    [s.updateSettings]
+  );
+
+  const handleUpdateTeleprompterWPM = React.useCallback(
+    (teleprompterWPM: number) => {
+      s.updateSettings({
+        teleprompterWPM: Math.min(280, Math.max(60, Math.round(teleprompterWPM))),
+      });
+    },
+    [s.updateSettings]
+  );
+
+  const handleUpdateTeleprompterFontSize = React.useCallback(
+    (teleprompterFontSize: number) => {
+      s.updateSettings({
+        teleprompterFontSize: Math.min(26, Math.max(12, teleprompterFontSize)),
+      });
+    },
+    [s.updateSettings]
+  );
+
+  const teleprompter = useTeleprompterSession({
+    t: s.t,
+    scriptText: s.settings.teleprompterScript,
+    wpm: s.settings.teleprompterWPM,
+    apiKey: s.settings.apiKey,
+    translateModel: s.settings.translateModel,
+    targetLanguageCode: s.settings.targetLanguageCode,
+    isMeetingCapturing: s.isCapturing,
+    isMeetingPaused: s.isPaused,
+    isMeetingMicEnabled: s.settings.captureMicrophone,
+    onUpdateScript: handleUpdateTeleprompterScript,
+    registerLiveInputTranscriptListener: s.registerLiveInputTranscriptListener,
+  });
+
+  const setWindowModeWithSync = useCallback(
+    async (mini: boolean) => {
+      if (!mini && s.isMiniMode && typeof window !== 'undefined') {
+        if (isExpandedMiniTab(miniTab)) {
+          savedExpandedHeightRef.current = window.innerHeight;
+        } else {
+          savedCompactHeightRef.current = window.innerHeight;
+        }
+      }
+
+      const targetTab: MiniTab = mini && teleprompter.isPlaying ? 'teleprompter' : miniTab;
+      if (mini && teleprompter.isPlaying && miniTab !== 'teleprompter') {
+        setMiniTab('teleprompter');
+      }
+      if (!mini) {
+        teleprompter.setIsEditing(false);
+      }
+
+      await s.setWindowMode(mini);
+      if (mini && isExpandedMiniTab(targetTab)) {
+        const { width, height } = resolveMiniTargetDimensions(
+          true,
+          undefined,
+          savedCompactHeightRef.current,
+          savedExpandedHeightRef.current
+        );
+        await PlatformBridge.setMiniWindowSize(true, width, height);
+      }
+    },
+    [s.isMiniMode, s.setWindowMode, miniTab, teleprompter]
+  );
+
+  const handleSelectMiniTab = useCallback(
+    async (nextTab: MiniTab) => {
+      const prevExpanded = isExpandedMiniTab(miniTab);
+      const nextExpanded = isExpandedMiniTab(nextTab);
+      if (nextTab !== 'teleprompter') {
+        teleprompter.setIsEditing(false);
+      }
+      setMiniTab(nextTab);
+
+      if (s.isMiniMode && prevExpanded !== nextExpanded) {
+        if (typeof window !== 'undefined') {
+          if (prevExpanded) {
+            savedExpandedHeightRef.current = window.innerHeight;
+          } else {
+            savedCompactHeightRef.current = window.innerHeight;
+          }
+        }
+        const currentWidth = typeof window !== 'undefined' ? window.innerWidth : undefined;
+        const { width, height } = resolveMiniTargetDimensions(
+          nextExpanded,
+          currentWidth,
+          savedCompactHeightRef.current,
+          savedExpandedHeightRef.current
+        );
+        await PlatformBridge.setMiniWindowSize(nextExpanded, width, height);
+      }
+    },
+    [miniTab, s.isMiniMode, teleprompter]
+  );
 
   const canClear =
     s.enTranscripts.length > 0 ||
@@ -23,16 +134,21 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
-        void s.setWindowMode(!s.isMiniMode);
+        void setWindowModeWithSync(!s.isMiniMode);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [s.isMiniMode, s.setWindowMode]);
+  }, [s.isMiniMode, setWindowModeWithSync]);
 
   const handleExpandFull = React.useCallback(() => {
-    void s.setWindowMode(false);
-  }, [s.setWindowMode]);
+    void setWindowModeWithSync(false);
+  }, [setWindowModeWithSync]);
+
+  const handleOpenSettingsFromMini = React.useCallback(async () => {
+    await setWindowModeWithSync(false);
+    s.setIsSettingsOpen(true);
+  }, [setWindowModeWithSync, s.setIsSettingsOpen]);
 
   const handleToggleMiniHide = React.useCallback(() => {
     s.updateSettings({ hideFromScreenShare: !s.settings.hideFromScreenShare });
@@ -73,8 +189,8 @@ export const App: React.FC = () => {
   }, [s.openMinutesSheet]);
 
   const handleOpenMiniMode = React.useCallback(() => {
-    void s.setWindowMode(true);
-  }, [s.setWindowMode]);
+    void setWindowModeWithSync(true);
+  }, [setWindowModeWithSync]);
 
   const handleOpenClearConfirm = React.useCallback(() => {
     setShowClearConfirm(true);
@@ -112,10 +228,24 @@ export const App: React.FC = () => {
         enableSmoothStreaming={s.settings.enableSmoothStreaming}
         hideFromScreenShare={s.settings.hideFromScreenShare}
         miniOpacity={s.settings.miniOpacity}
+        selectedTab={miniTab}
+        onSelectTab={(tab) => void handleSelectMiniTab(tab)}
         enTranscripts={s.enTranscripts}
         viTranscripts={s.viTranscripts}
         summaryNotes={s.summaryNotes}
         stageSummaries={s.stageSummaries}
+        questionMessages={s.questionMessages}
+        isGeneratingQuestion={s.isGeneratingQuestion}
+        errorBanner={s.errorBanner}
+        onDismissError={() => s.setErrorBanner(null)}
+        onOpenSettings={() => void handleOpenSettingsFromMini()}
+        onSendQuestion={s.sendQuestion}
+        onClearQuestions={s.clearQuestionMessages}
+        teleprompter={teleprompter}
+        teleprompterWPM={s.settings.teleprompterWPM}
+        teleprompterFontSize={s.settings.teleprompterFontSize}
+        onUpdateTeleprompterWPM={handleUpdateTeleprompterWPM}
+        onUpdateTeleprompterFontSize={handleUpdateTeleprompterFontSize}
         onToggleHideFromScreenShare={handleToggleMiniHide}
         onCycleOpacity={handleCycleMiniOpacity}
         onStart={handleStartCapture}
@@ -222,6 +352,10 @@ export const App: React.FC = () => {
         filterOffTopicChatter={s.settings.filterOffTopicChatter}
         enableSmoothStreaming={s.settings.enableSmoothStreaming}
         summaryIntervalSeconds={s.settings.summaryIntervalSeconds}
+        teleprompter={teleprompter}
+        teleprompterScript={s.settings.teleprompterScript}
+        teleprompterWPM={s.settings.teleprompterWPM}
+        teleprompterFontSize={s.settings.teleprompterFontSize}
         enTranscripts={s.enTranscripts}
         viTranscripts={s.viTranscripts}
         summaryNotes={s.summaryNotes}
@@ -239,6 +373,8 @@ export const App: React.FC = () => {
         onToggleLiveTranslation={s.applyLiveTranslationToggle}
         onToggleFilterOffTopic={handleToggleFilterOffTopic}
         onToggleSmoothStreaming={handleToggleSmoothStreaming}
+        onUpdateTeleprompterWPM={handleUpdateTeleprompterWPM}
+        onUpdateTeleprompterFontSize={handleUpdateTeleprompterFontSize}
         onSendQuestion={s.sendQuestion}
         onDeleteSummaryNote={s.deleteSummaryNote}
         onExportSessionMarkdown={handleExportSessionMarkdown}

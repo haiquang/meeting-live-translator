@@ -20,6 +20,23 @@ import {
 import { LOCALIZATION_CATALOG } from '../models/localizationCatalog';
 import { createDefaultSettings, effectiveSummaryDomainID } from '../models/settings';
 import {
+  isExpandedMiniTab,
+  MINI_COMPACT_HEIGHT,
+  MINI_DEFAULT_WIDTH,
+  MINI_EXPANDED_HEIGHT,
+  MINI_MIN_WIDTH,
+  resolveMiniTargetDimensions,
+} from '../services/miniLayout';
+import {
+  activeHeadingBlockID,
+  activeSentenceRange,
+  estimatedRemainingSeconds,
+  parseTeleprompterScript,
+  sanitizeImportedScriptText,
+  TeleprompterAligner,
+  teleprompterProgress,
+} from '../services/teleprompter';
+import {
   DEFAULT_MINUTES_MODEL,
   DEFAULT_SUMMARY_MODEL,
   DEFAULT_TRANSLATE_MODEL,
@@ -1227,5 +1244,162 @@ describe('SmoothText Pacer, TelemetryStore & Settings', () => {
       isCustom: true,
       useFullScope: true,
     });
+  });
+
+  it('parses teleprompter scripts with Vietnamese đ folding, CJK splitting, and monotonic anti-jump alignment', () => {
+    const dScript = parseTeleprompterScript('Đường đi đúng đắn.');
+    expect(dScript.tokens.map((tok) => tok.normalizedFolded)).toEqual([
+      'duong',
+      'di',
+      'dung',
+      'dan',
+    ]);
+    expect(dScript.tokens[3].pauseWeight).toBe(1.75);
+
+    const cjkScript = parseTeleprompterScript('今日はプレゼンです。');
+    expect(cjkScript.speakableCount).toBeGreaterThan(3);
+
+    const text =
+      'Xin chào mọi người, hôm nay chúng ta cùng tổng kết tiến độ triển khai hệ thống thanh toán mới cho quý bốn.';
+    const script = parseTeleprompterScript(text);
+    const aligner = new TeleprompterAligner(script);
+
+    expect(aligner.applySpokenText('xin chào mọi người', true)).toBe(4);
+    // Single-word hallucination far ahead should not falsely jump
+    expect(aligner.applySpokenText('mới', false)).toBe(4);
+    // Deliberate 3-word skip catches up
+    expect(aligner.applySpokenText('tổng kết tiến độ', false)).toBeGreaterThanOrEqual(11);
+
+    aligner.seek(2);
+    expect(aligner.cursorIndex).toBe(2);
+    const range = activeSentenceRange(script, 2);
+    expect(range).not.toBeNull();
+    expect(teleprompterProgress(script, 0)).toBe(0);
+    expect(estimatedRemainingSeconds(script, 0, 140)).toBeGreaterThan(0);
+
+    aligner.reset();
+    expect(aligner.cursorIndex).toBe(0);
+
+    const defaults = createDefaultSettings();
+    expect(defaults.teleprompterScript).toBe('');
+    expect(defaults.teleprompterWPM).toBe(140);
+    expect(defaults.teleprompterFontSize).toBe(16);
+  });
+
+  it('parses markdown slide headings, non-spoken notes, inline cues, and emphasis cleanly', () => {
+    const md = [
+      '# Slide 1: **Intro**',
+      '> Pause 2 seconds and smile',
+      '[Slide 1 cue]',
+      '<!-- Hidden HTML reminder -->',
+      '---',
+      'Hello **world**, welcome to *our* `v2` [click next slide] demo with [API docs](https://example.com).',
+      '# Slide 2: Metrics',
+      '- Latency dropped by **18%**',
+      '1. Deployed cleanly',
+    ].join('\n');
+
+    const script = parseTeleprompterScript(md);
+    const headings = script.blocks.filter((b) => b.kind.type === 'heading');
+    expect(headings).toHaveLength(2);
+    expect(headings[0].kind).toEqual({ type: 'heading', level: 1, text: 'Slide 1: Intro' });
+
+    const notes = script.blocks.filter((b) => b.kind.type === 'note');
+    expect(notes).toHaveLength(3);
+    expect(script.blocks.some((b) => b.kind.type === 'divider')).toBe(true);
+
+    const bullets = script.blocks.filter((b) => b.kind.type === 'bullet');
+    expect(bullets).toHaveLength(2);
+
+    const inlineCues = script.tokens.filter((tok) => tok.kind === 'cue');
+    expect(inlineCues).toHaveLength(1);
+    expect(inlineCues[0].displayText).toBe('click next slide');
+    expect(inlineCues[0].isSpeakable).toBe(false);
+
+    expect(script.tokens.some((t) => t.displayText === 'API' && t.isSpeakable)).toBe(true);
+    expect(script.tokens.some((t) => t.displayText === 'docs.' && t.isSpeakable)).toBe(true);
+    expect(script.tokens.some((t) => t.displayText.includes('example.com'))).toBe(false);
+    expect(script.tokens.some((t) => t.normalizedFolded === 'world' && t.isBold)).toBe(true);
+    expect(script.tokens.some((t) => t.normalizedFolded === 'our' && t.isItalic)).toBe(true);
+    expect(script.tokens.some((t) => t.normalizedFolded === 'v2' && t.isCode)).toBe(true);
+
+    const aligner = new TeleprompterAligner(script);
+    expect(activeHeadingBlockID(script, aligner.cursorIndex)).toBe(headings[0].id);
+
+    // Seeking onto an inline cue skips immediately to the next spoken word
+    aligner.seek(inlineCues[0].id);
+    expect(aligner.cursorIndex).toBeGreaterThan(inlineCues[0].id);
+    expect(script.tokens[aligner.cursorIndex].isSpeakable).toBe(true);
+
+    // Seeking onto Slide 2 heading activates Slide 2 banner and jumps to "Latency"
+    aligner.seek(headings[1].anchorTokenIndex);
+    expect(activeHeadingBlockID(script, aligner.cursorIndex)).toBe(headings[1].id);
+    expect(script.tokens[aligner.cursorIndex].normalizedFolded).toBe('latency');
+
+    const cleanedImport = sanitizeImportedScriptText('\uFEFF# Slide 1\r\nHello **world**.');
+    expect(cleanedImport).toBe('# Slide 1\nHello **world**.');
+    const importedParsed = parseTeleprompterScript(cleanedImport);
+    expect(importedParsed.blocks[0].kind).toEqual({ type: 'heading', level: 1, text: 'Slide 1' });
+  });
+
+  it('computes Mini tab expansion state and clamped window dimensions', () => {
+    expect(isExpandedMiniTab('translation')).toBe(false);
+    expect(isExpandedMiniTab('original')).toBe(false);
+    expect(isExpandedMiniTab('summary')).toBe(false);
+    expect(isExpandedMiniTab('questions')).toBe(true);
+    expect(isExpandedMiniTab('teleprompter')).toBe(true);
+
+    expect(resolveMiniTargetDimensions(false)).toEqual({
+      width: MINI_DEFAULT_WIDTH,
+      height: MINI_COMPACT_HEIGHT,
+    });
+    expect(resolveMiniTargetDimensions(true)).toEqual({
+      width: MINI_DEFAULT_WIDTH,
+      height: MINI_EXPANDED_HEIGHT,
+    });
+
+    // Preserves custom width (clamped >= MINI_MIN_WIDTH) and saved heights
+    expect(resolveMiniTargetDimensions(true, 420, 92, 310)).toEqual({
+      width: MINI_MIN_WIDTH,
+      height: 310,
+    });
+    expect(resolveMiniTargetDimensions(false, 860, 92, 310)).toEqual({
+      width: 860,
+      height: 92,
+    });
+    // Clamps out-of-range saved heights safely
+    expect(resolveMiniTargetDimensions(true, 800, 92, 999)).toEqual({
+      width: 800,
+      height: 640,
+    });
+    expect(resolveMiniTargetDimensions(false, 800, 40, 310)).toEqual({
+      width: 800,
+      height: 70,
+    });
+  });
+
+  it('keeps long Vietnamese paragraphs in one block without mid-sentence split and preserves standalone em-dash', () => {
+    const paragraph =
+      'Nhờ vậy, mọi hướng dẫn hôm nay đều bám sát thực tế vận hành tại nhà máy — từ lúc đăng ký trên `Optchain`, chuẩn hoá dữ liệu chất lượng và truy xuất nguồn gốc cho đến báo cáo và hỗ trợ áp dụng. Bây giờ, chúng ta cùng điểm qua các mốc thời gian quan trọng.';
+    const script = parseTeleprompterScript(paragraph);
+
+    expect(script.tokens.length).toBeGreaterThan(45);
+    expect(script.blocks).toHaveLength(1);
+
+    expect(script.tokens.some((tok) => tok.displayText === 'máy' && tok.isSpeakable)).toBe(true);
+    expect(script.tokens.some((tok) => tok.displayText === 'máy—')).toBe(false);
+    const dashIndex = script.tokens.findIndex((tok) => tok.displayText === '—');
+    expect(dashIndex).toBeGreaterThan(0);
+    expect(script.tokens[dashIndex].isSpeakable).toBe(false);
+
+    expect(
+      script.tokens.some((tok) => tok.displayText === 'Optchain,' && tok.isCode && tok.isSpeakable)
+    ).toBe(true);
+
+    const aligner = new TeleprompterAligner(script);
+    aligner.seek(dashIndex - 1);
+    expect(script.tokens[aligner.cursorIndex].displayText).toBe('máy');
+    expect(aligner.advanceOneWord()).toBe(true);
+    expect(script.tokens[aligner.cursorIndex].displayText).toBe('từ');
   });
 });

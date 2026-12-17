@@ -102,6 +102,8 @@ export function useMeetingSession() {
   const refiningVIIDsRef = useRef<string[]>([]);
 
   const [isMiniMode, setIsMiniModeState] = useState(false);
+  const isMiniModeRef = useRef(false);
+  isMiniModeRef.current = isMiniMode;
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMinutesOpen, setIsMinutesOpen] = useState(false);
 
@@ -142,6 +144,13 @@ export function useMeetingSession() {
   const lastSummarizedNoteCountRef = useRef(0);
   const lastChunkMsRef = useRef<number>(Date.now());
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveInputTranscriptListenerRef = useRef<((chunk: string) => void) | null>(null);
+  const registerLiveInputTranscriptListener = useCallback(
+    (fn: ((chunk: string) => void) | null) => {
+      liveInputTranscriptListenerRef.current = fn;
+    },
+    []
+  );
   const isGoogleDriveConnectedRef = useRef(false);
   const isSyncingGoogleDriveRef = useRef(false);
   const activeMinutesMetaRef = useRef<{
@@ -465,6 +474,7 @@ export function useMeetingSession() {
 
     translate.onInputTranscript = (chunk) => {
       lastChunkMsRef.current = Date.now();
+      liveInputTranscriptListenerRef.current?.(chunk);
       let splitFinalizedEN: TranscriptEntry | null = null;
       setEnTranscripts((prev) => {
         const last = prev[prev.length - 1];
@@ -1362,7 +1372,16 @@ export function useMeetingSession() {
     if (!idea) return;
     const cur = settingsRef.current;
     if (!cur.apiKey.trim()) {
-      setIsSettingsOpen(true);
+      if (isMiniModeRef.current) {
+        setErrorBanner(
+          t(
+            'Vui lòng nhập Gemini API Key trong phần Cài đặt trước khi dùng Gợi ý câu hỏi.',
+            'Please enter your Gemini API Key in Settings before using Question Coach.'
+          )
+        );
+      } else {
+        setIsSettingsOpen(true);
+      }
       return;
     }
 
@@ -1400,6 +1419,11 @@ export function useMeetingSession() {
         .filter(Boolean),
       glossary: cur.glossaryContext,
     });
+  }, [t]);
+
+  const clearQuestionMessages = useCallback(() => {
+    setQuestionMessages([]);
+    setIsGeneratingQuestion(false);
   }, []);
 
   const setWindowMode = useCallback(async (mini: boolean) => {
@@ -2009,7 +2033,9 @@ export function useMeetingSession() {
     changeTargetLanguage,
     applyGlossaryContext,
     refineTranslationRow,
+    registerLiveInputTranscriptListener,
     sendQuestion,
+    clearQuestionMessages,
     toggleMicrophone,
   };
 }

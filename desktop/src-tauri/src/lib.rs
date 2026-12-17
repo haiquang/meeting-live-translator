@@ -35,6 +35,7 @@ pub fn run() {
             storage::delete_gdrive_tokens,
             window::get_platform_os,
             window::set_window_mode,
+            window::set_mini_window_size,
             window::set_always_on_top,
             window::set_hide_from_screen_share,
         ])
